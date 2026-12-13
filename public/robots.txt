@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Allow: /new
+Allow: /privacy
+Disallow: /c/
+Disallow: /my-cards
+Disallow: /admin
+Disallow: /api/
+
+Sitemap: https://wishes.agaseke.me/sitemap.xml

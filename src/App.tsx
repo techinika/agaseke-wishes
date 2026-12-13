@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AuthProvider } from './context/AuthContext';
+import { applyRouteSeo } from './config/seo';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShell, type AppRoute } from './components/AppShell';
 import { HomePage } from './pages/HomePage';
@@ -38,6 +39,10 @@ function AppRouter() {
   };
 
   const { pathname, search } = locationState;
+
+  useEffect(() => {
+    applyRouteSeo(pathname);
+  }, [pathname]);
 
   // Public card page (/c/:cardId) renders its own full-screen fixed festive layout
   const cardMatch = pathname.match(/^\/c\/([A-Za-z0-9]+)\/?$/);

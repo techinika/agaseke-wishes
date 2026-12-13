@@ -126,4 +126,14 @@ describe('Bot detection & rate limits', () => {
     expect(() => mod.startFestiveMusic()).not.toThrow();
     expect(() => mod.stopFestiveMusic()).not.toThrow();
   });
+
+  it('marks public routes indexable and keeps private card/account/admin routes noindex', async () => {
+    const { getSeoForPath } = await import('../src/config/seo');
+    expect(getSeoForPath('/').robots).toBe('index, follow');
+    expect(getSeoForPath('/new').robots).toBe('index, follow');
+    expect(getSeoForPath('/privacy').robots).toBe('index, follow');
+    expect(getSeoForPath('/my-cards').robots).toBe('noindex, nofollow');
+    expect(getSeoForPath('/admin').robots).toBe('noindex, nofollow');
+    expect(getSeoForPath('/c/ABCDEFGH23').robots).toBe('noindex, nofollow');
+  });
 });

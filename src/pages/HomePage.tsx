@@ -101,7 +101,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
           <div className="rounded-2xl bg-white dark:bg-zinc-900 p-5 shadow-xs">
             <h2 className="text-base font-bold">01. Pick a card</h2>
             <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-300">
-              16 designs in English and Kinyarwanda.
+              {TEMPLATES.length} designs in English and Kinyarwanda.
             </p>
           </div>
           <div className="rounded-2xl bg-white dark:bg-zinc-900 p-5 shadow-xs">

@@ -5,6 +5,7 @@ import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { serverFirebaseConfig as firebaseConfig } from './server/firebaseConfig';
 import { APP_CONFIG } from './src/config/app';
+import { getSeoForPath, PUBLIC_INDEXABLE_ROUTES } from './src/config/seo';
 import { isValidCardId, generateCardId } from './src/lib/ids';
 import { validateAndSanitizeCard, sanitizePlainText } from './src/lib/sanitize';
 import { detectDeviceType, detectTrafficSource, isBotUserAgent } from './src/lib/bot';
@@ -418,6 +419,35 @@ async function startServer() {
 
   // --- Vite / Static HTML Serving + Dynamic Public Card OG Tag Injection ---
 
+  function resolveOrigin(req: express.Request): string {
+    const envOrigin =
+      process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
+        ? process.env.APP_URL.replace(/\/$/, '')
+        : '';
+    return envOrigin || `${req.protocol}://${req.get('host')}`;
+  }
+
+  app.get('/robots.txt', (req, res) => {
+    const origin = resolveOrigin(req);
+    res
+      .type('text/plain')
+      .send(
+        `User-agent: *\nAllow: /\nAllow: /new\nAllow: /privacy\nDisallow: /c/\nDisallow: /my-cards\nDisallow: /admin\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`
+      );
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = resolveOrigin(req);
+    const urls = PUBLIC_INDEXABLE_ROUTES.map((route) => {
+      const priority = route.canonicalPath === '/' ? '1.0' : route.canonicalPath === '/new' ? '0.9' : '0.4';
+      const changefreq = route.canonicalPath === '/privacy' ? 'monthly' : 'weekly';
+      return `  <url>\n    <loc>${escapeHtmlAttr(`${origin}${route.canonicalPath}`)}</loc>\n    <changefreq>${changefreq}</changefreq>\n    <priority>${priority}</priority>\n  </url>`;
+    }).join('\n');
+    res
+      .type('application/xml')
+      .send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
+  });
+
   let vite: Awaited<ReturnType<typeof createViteServer>> | null = null;
   if (!isProd) {
     vite = await createViteServer({
@@ -442,6 +472,8 @@ async function startServer() {
         html = await vite.transformIndexHtml(url, html);
       }
 
+      const origin = resolveOrigin(req);
+
       // Dynamic OG + noindex injection for public card routes (/c/:cardId)
       const cardMatch = cleanPath.match(/^\/c\/([A-Za-z0-9]+)$/);
       if (cardMatch) {
@@ -451,16 +483,9 @@ async function startServer() {
 
         if (!card) {
           res.status(404);
-          html = html.replace(
-            '</head>',
-            `<meta name="robots" content="noindex, nofollow" />\n</head>`
-          );
+          html = html
+            .replace(/<meta\s+name="robots"[^>]*>/i, `<meta name="robots" content="noindex, nofollow" />`);
         } else {
-          const envOrigin =
-            process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
-              ? process.env.APP_URL.replace(/\/$/, '')
-              : '';
-          const origin = envOrigin || `${req.protocol}://${req.get('host')}`;
           const ogTitle = escapeHtmlAttr(`A card for ${card.toName}`);
           const ogDesc = escapeHtmlAttr(`${card.fromName} sent you a festive card. Tap to open it.`);
           const ogImg = escapeHtmlAttr(`${origin}/api/og/${encodeURIComponent(card.id)}.png`);
@@ -469,12 +494,26 @@ async function startServer() {
           html = html
             .replace(/<title>.*?<\/title>/i, `<title>${ogTitle} — Agaseke Wishes</title>`)
             .replace(
+              /<meta\s+name="description"[^>]*>/i,
+              `<meta name="description" content="${ogDesc}" />`
+            )
+            .replace(/<meta\s+name="robots"[^>]*>/i, `<meta name="robots" content="noindex, nofollow" />`)
+            .replace(/<link\s+rel="canonical"[^>]*>/i, `<link rel="canonical" href="${ogUrl}" />`)
+            .replace(
               /<meta\s+property="og:title"[^>]*>/i,
               `<meta property="og:title" content="${ogTitle}" />`
             )
             .replace(
               /<meta\s+property="og:description"[^>]*>/i,
               `<meta property="og:description" content="${ogDesc}" />`
+            )
+            .replace(
+              /<meta\s+property="og:url"[^>]*>/i,
+              `<meta property="og:url" content="${ogUrl}" />`
+            )
+            .replace(
+              /<meta\s+property="og:image"[^>]*>/i,
+              `<meta property="og:image" content="${ogImg}" />`
             )
             .replace(
               /<meta\s+name="twitter:title"[^>]*>/i,
@@ -485,16 +524,59 @@ async function startServer() {
               `<meta name="twitter:description" content="${ogDesc}" />`
             )
             .replace(
-              '</head>',
-              `<meta name="robots" content="noindex, nofollow" />
-    <meta property="og:image" content="${ogImg}" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:url" content="${ogUrl}" />
-    <meta name="twitter:image" content="${ogImg}" />
-  </head>`
+              /<meta\s+name="twitter:image"[^>]*>/i,
+              `<meta name="twitter:image" content="${ogImg}" />`
             );
         }
+      } else {
+        const seo = getSeoForPath(cleanPath);
+        const pageTitle = escapeHtmlAttr(seo.title);
+        const pageDesc = escapeHtmlAttr(seo.description);
+        const pageUrl = escapeHtmlAttr(`${origin}${seo.canonicalPath}`);
+        const defaultOgImg = escapeHtmlAttr(`${origin}/og-cover.png`);
+
+        html = html
+          .replace(/<title>.*?<\/title>/i, `<title>${pageTitle}</title>`)
+          .replace(
+            /<meta\s+name="description"[^>]*>/i,
+            `<meta name="description" content="${pageDesc}" />`
+          )
+          .replace(
+            /<meta\s+name="robots"[^>]*>/i,
+            `<meta name="robots" content="${seo.robots}" />`
+          )
+          .replace(
+            /<link\s+rel="canonical"[^>]*>/i,
+            `<link rel="canonical" href="${pageUrl}" />`
+          )
+          .replace(
+            /<meta\s+property="og:title"[^>]*>/i,
+            `<meta property="og:title" content="${pageTitle}" />`
+          )
+          .replace(
+            /<meta\s+property="og:description"[^>]*>/i,
+            `<meta property="og:description" content="${pageDesc}" />`
+          )
+          .replace(
+            /<meta\s+property="og:url"[^>]*>/i,
+            `<meta property="og:url" content="${pageUrl}" />`
+          )
+          .replace(
+            /<meta\s+property="og:image"[^>]*>/i,
+            `<meta property="og:image" content="${defaultOgImg}" />`
+          )
+          .replace(
+            /<meta\s+name="twitter:title"[^>]*>/i,
+            `<meta name="twitter:title" content="${pageTitle}" />`
+          )
+          .replace(
+            /<meta\s+name="twitter:description"[^>]*>/i,
+            `<meta name="twitter:description" content="${pageDesc}" />`
+          )
+          .replace(
+            /<meta\s+name="twitter:image"[^>]*>/i,
+            `<meta name="twitter:image" content="${defaultOgImg}" />`
+          );
       }
 
       res.status(res.statusCode || 200).setHeader('Content-Type', 'text/html').end(html);
