@@ -27,6 +27,7 @@ import { CardBack } from '../components/CardBack';
 import { CardCover } from '../components/CardCover';
 import { EnvelopeCardExperience } from '../components/EnvelopeCardExperience';
 import { LoginGateSheet } from '../components/LoginGateSheet';
+import { ParticleCanvas } from '../components/ParticleCanvas';
 import { SendSheet } from '../components/SendSheet';
 import type { CardRecord, GuestDraft, Occasion, ParticleKind, SentChannel } from '../types/card';
 
@@ -68,6 +69,28 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
   const [sendCard, setSendCard] = useState<CardRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [effectBurstKey, setEffectBurstKey] = useState(0);
+
+  useEffect(() => {
+    if (editCardId) return;
+    if (!requestedTemplate && !requestedTo) return;
+    setDraft((prev) => {
+      const nextTplId = requestedTemplate ? getTemplateById(requestedTemplate).id : prev.templateId;
+      const nextTo = requestedTo !== null ? requestedTo : prev.toName;
+      if (prev.templateId === nextTplId && prev.toName === nextTo) return prev;
+      const nextTpl = getTemplateById(nextTplId);
+      const prevMessages = getTemplateById(prev.templateId).messages;
+      const isDefaultMsg = prevMessages.includes(prev.message.trim()) || !prev.message.trim();
+      return {
+        ...prev,
+        templateId: nextTpl.id,
+        locale: nextTpl.locale,
+        toName: nextTo,
+        message: isDefaultMsg ? nextTpl.messages[0] : prev.message,
+        updatedAt: Date.now(),
+      };
+    });
+  }, [requestedTemplate, requestedTo, editCardId]);
 
   useEffect(() => {
     if (!editCardId) {
@@ -390,7 +413,14 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
                 </button>
               </div>
 
-              <div className="max-w-[320px] mx-auto aspect-[3/4] rounded-2xl overflow-hidden shadow-md border border-black/10">
+              <div className="relative max-w-[320px] mx-auto aspect-[3/4] rounded-2xl overflow-hidden shadow-md border border-black/10">
+                <ParticleCanvas
+                  kind={resolvedParticles}
+                  palette={resolvedPalette}
+                  reducedMotion={false}
+                  burstKey={effectBurstKey}
+                  contained
+                />
                 {previewSide === 'cover' ? (
                   <CardCover
                     template={template}
@@ -439,9 +469,20 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
                 )}
               </div>
 
-              <p className="mt-3 text-center text-xs text-zinc-600 dark:text-zinc-400">
-                Effect: <span className="font-semibold">{activeParticleMeta?.label}</span>
-              </p>
+              <div className="mt-3 flex items-center justify-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+                <span>
+                  Effect: <span className="font-semibold text-ink dark:text-cream">{activeParticleMeta?.label}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEffectBurstKey((k) => k + 1)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-cream dark:bg-zinc-800 hover:text-agaseke-red transition-colors font-medium"
+                  title="Replay confetti burst"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Replay</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -633,7 +674,10 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setDraft((prev) => ({ ...prev, customParticles: opt.id, updatedAt: Date.now() }))}
+                      onClick={() => {
+                        setDraft((prev) => ({ ...prev, customParticles: opt.id, updatedAt: Date.now() }));
+                        setEffectBurstKey((k) => k + 1);
+                      }}
                       title={opt.description}
                       className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
                         active
