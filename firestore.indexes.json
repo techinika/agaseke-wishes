@@ -1,7 +1,7 @@
 {
   "indexes": [
     {
-      "collectionGroup": "cards",
+      "collectionGroup": "wishes_cards",
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "ownerUid", "order": "ASCENDING" },
@@ -9,7 +9,7 @@
       ]
     },
     {
-      "collectionGroup": "cards",
+      "collectionGroup": "wishes_cards",
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "createdAt", "order": "DESCENDING" },

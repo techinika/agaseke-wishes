@@ -6,39 +6,42 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    function isValidId(id) {
+    function wishesIsValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidCardId(id) {
+    function wishesIsValidCardId(id) {
       return id is string && id.size() >= 10 && id.size() <= 12 &&
         id.matches('^[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz]+$');
     }
 
-    function incoming() {
+    function wishesIncoming() {
       return request.resource.data;
     }
 
-    function existing() {
+    function wishesExisting() {
       return resource.data;
     }
 
-    function isSignedIn() {
+    function wishesIsSignedIn() {
       return request.auth != null;
     }
 
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function wishesIsVerified() {
+      return wishesIsSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isAdmin() {
-      return isVerified() && (
-        (request.auth.token.email == 'agasekeforcreators@gmail.com') ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+    function wishesIsAdmin() {
+      return wishesIsVerified() && (
+        request.auth.token.role == 'superadmin' ||
+        (
+          exists(/databases/$(database)/documents/wishes_users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/wishes_users/$(request.auth.uid)).data.isAdmin == true
+        )
       );
     }
 
-    function isValidFlags(flags) {
+    function wishesIsValidFlags(flags) {
       return flags is map &&
         flags.keys().hasAll(['reported', 'hidden']) &&
         flags.keys().hasOnly(['reported', 'hidden']) &&
@@ -46,7 +49,7 @@ service cloud.firestore {
         flags.hidden is bool;
     }
 
-    function isValidCard(data) {
+    function wishesIsValidCard(data) {
       return data.keys().hasAll([
           'id', 'ownerUid', 'ownerName', 'templateId', 'occasion',
           'toName', 'fromName', 'message', 'locale', 'status',
@@ -59,8 +62,8 @@ service cloud.firestore {
           'locale', 'status', 'sentVia', 'sentAt', 'createdAt', 'updatedAt',
           'viewCount', 'firstViewedAt', 'lastViewedAt', 'flags'
         ]) &&
-        isValidCardId(data.id) &&
-        isValidId(data.ownerUid) &&
+        wishesIsValidCardId(data.id) &&
+        wishesIsValidId(data.ownerUid) &&
         data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
         (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
         data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 40 &&
@@ -81,127 +84,127 @@ service cloud.firestore {
         data.viewCount is number && data.viewCount >= 0 &&
         (data.firstViewedAt == null || data.firstViewedAt is timestamp) &&
         (data.lastViewedAt == null || data.lastViewedAt is timestamp) &&
-        isValidFlags(data.flags);
+        wishesIsValidFlags(data.flags);
     }
 
-    function isOwnerEditTextUpdate() {
-      return incoming().diff(existing()).affectedKeys().hasOnly([
+    function wishesIsOwnerEditTextUpdate() {
+      return wishesIncoming().diff(wishesExisting()).affectedKeys().hasOnly([
         'templateId', 'occasion', 'toName', 'fromName', 'message',
         'customTitle', 'customParticles', 'customPaletteKey', 'locale', 'updatedAt'
       ]);
     }
 
-    function isOwnerRecordSendUpdate() {
-      return incoming().diff(existing()).affectedKeys().hasOnly([
+    function wishesIsOwnerRecordSendUpdate() {
+      return wishesIncoming().diff(wishesExisting()).affectedKeys().hasOnly([
         'sentVia', 'sentAt', 'updatedAt'
       ]) &&
-      incoming().sentVia in ['whatsapp', 'email', 'copied'] &&
-      incoming().sentAt == request.time;
+      wishesIncoming().sentVia in ['whatsapp', 'email', 'copied'] &&
+      wishesIncoming().sentAt == request.time;
     }
 
-    function isOwnerSoftDeleteUpdate() {
-      return incoming().diff(existing()).affectedKeys().hasOnly([
+    function wishesIsOwnerSoftDeleteUpdate() {
+      return wishesIncoming().diff(wishesExisting()).affectedKeys().hasOnly([
         'status', 'updatedAt'
       ]) &&
-      incoming().status == 'deleted';
+      wishesIncoming().status == 'deleted';
     }
 
-    function isAdminModerationUpdate() {
-      return isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+    function wishesIsAdminModerationUpdate() {
+      return wishesIsAdmin() && wishesIncoming().diff(wishesExisting()).affectedKeys().hasOnly([
         'flags', 'status', 'updatedAt'
       ]);
     }
 
-    function isValidUserProfile(data) {
-      return data.keys().hasAll(['uid', 'displayName', 'email', 'cardsCreated', 'createdAt', 'lastActiveAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'email', 'cardsCreated', 'createdAt', 'lastActiveAt']) &&
-        isValidId(data.uid) &&
+    function wishesIsValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'cardsCreated', 'isAdmin', 'createdAt', 'lastActiveAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'cardsCreated', 'isAdmin', 'createdAt', 'lastActiveAt']) &&
+        wishesIsValidId(data.uid) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
         data.cardsCreated is number && data.cardsCreated >= 0 &&
+        data.isAdmin is bool &&
         data.createdAt is timestamp &&
         data.lastActiveAt is timestamp;
     }
 
-    match /cards/{cardId} {
+    match /wishes_cards/{cardId} {
       // Single-doc public read allowed only by exact unguessable cardId when ready & not hidden
-      allow get: if isValidCardId(cardId) && (
-        (existing().status == 'ready' && existing().flags.hidden == false) ||
-        (isVerified() && (existing().ownerUid == request.auth.uid || isAdmin()))
+      allow get: if wishesIsValidCardId(cardId) && (
+        (wishesExisting().status == 'ready' && wishesExisting().flags.hidden == false) ||
+        (wishesIsVerified() && (wishesExisting().ownerUid == request.auth.uid || wishesIsAdmin()))
       );
 
       // List queries strictly enforced against ownerUid or verified admin (never open list)
-      allow list: if isVerified() && (
-        existing().ownerUid == request.auth.uid || isAdmin()
+      allow list: if wishesIsVerified() && (
+        wishesExisting().ownerUid == request.auth.uid || wishesIsAdmin()
       );
 
-      allow create: if isVerified() &&
-        isValidCardId(cardId) &&
-        isValidCard(incoming()) &&
-        incoming().id == cardId &&
-        incoming().ownerUid == request.auth.uid &&
-        incoming().status == 'ready' &&
-        incoming().sentVia == null &&
-        incoming().sentAt == null &&
-        incoming().viewCount == 0 &&
-        incoming().firstViewedAt == null &&
-        incoming().lastViewedAt == null &&
-        incoming().flags.reported == false &&
-        incoming().flags.hidden == false &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+      allow create: if wishesIsVerified() &&
+        wishesIsValidCardId(cardId) &&
+        wishesIsValidCard(wishesIncoming()) &&
+        wishesIncoming().id == cardId &&
+        wishesIncoming().ownerUid == request.auth.uid &&
+        wishesIncoming().status == 'ready' &&
+        wishesIncoming().sentVia == null &&
+        wishesIncoming().sentAt == null &&
+        wishesIncoming().viewCount == 0 &&
+        wishesIncoming().firstViewedAt == null &&
+        wishesIncoming().lastViewedAt == null &&
+        wishesIncoming().flags.reported == false &&
+        wishesIncoming().flags.hidden == false &&
+        wishesIncoming().createdAt == request.time &&
+        wishesIncoming().updatedAt == request.time;
 
-      allow update: if isVerified() &&
-        isValidCardId(cardId) &&
-        isValidCard(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().ownerUid == existing().ownerUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().viewCount == existing().viewCount &&
-        incoming().firstViewedAt == existing().firstViewedAt &&
-        incoming().lastViewedAt == existing().lastViewedAt &&
+      allow update: if wishesIsVerified() &&
+        wishesIsValidCardId(cardId) &&
+        wishesIsValidCard(wishesIncoming()) &&
+        wishesIncoming().id == wishesExisting().id &&
+        wishesIncoming().ownerUid == wishesExisting().ownerUid &&
+        wishesIncoming().createdAt == wishesExisting().createdAt &&
+        wishesIncoming().updatedAt == request.time &&
+        wishesIncoming().viewCount == wishesExisting().viewCount &&
+        wishesIncoming().firstViewedAt == wishesExisting().firstViewedAt &&
+        wishesIncoming().lastViewedAt == wishesExisting().lastViewedAt &&
         (
-          isAdminModerationUpdate() ||
+          wishesIsAdminModerationUpdate() ||
           (
-            existing().ownerUid == request.auth.uid &&
-            existing().status == 'ready' &&
-            (isOwnerEditTextUpdate() || isOwnerRecordSendUpdate() || isOwnerSoftDeleteUpdate())
+            wishesExisting().ownerUid == request.auth.uid &&
+            wishesExisting().status == 'ready' &&
+            (wishesIsOwnerEditTextUpdate() || wishesIsOwnerRecordSendUpdate() || wishesIsOwnerSoftDeleteUpdate())
           )
         );
 
       allow delete: if false;
     }
 
-    match /users/{uid} {
-      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
-      allow list: if isAdmin();
+    match /wishes_users/{uid} {
+      allow get: if wishesIsVerified() && wishesIsValidId(uid) && (request.auth.uid == uid || wishesIsAdmin());
+      allow list: if wishesIsAdmin();
 
-      allow create: if isVerified() &&
-        isValidId(uid) &&
+      // New user profiles must start with isAdmin == false
+      allow create: if wishesIsVerified() &&
+        wishesIsValidId(uid) &&
         request.auth.uid == uid &&
-        isValidUserProfile(incoming()) &&
-        incoming().uid == uid &&
-        incoming().createdAt == request.time &&
-        incoming().lastActiveAt == request.time;
+        wishesIsValidUserProfile(wishesIncoming()) &&
+        wishesIncoming().uid == uid &&
+        wishesIncoming().isAdmin == false &&
+        wishesIncoming().createdAt == request.time &&
+        wishesIncoming().lastActiveAt == request.time;
 
-      allow update: if isVerified() &&
-        isValidId(uid) &&
+      // Users can update profile activity/counts, never promote isAdmin
+      allow update: if wishesIsVerified() &&
+        wishesIsValidId(uid) &&
         request.auth.uid == uid &&
-        isValidUserProfile(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().lastActiveAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
+        wishesIsValidUserProfile(wishesIncoming()) &&
+        wishesIncoming().uid == wishesExisting().uid &&
+        wishesIncoming().isAdmin == wishesExisting().isAdmin &&
+        wishesIncoming().createdAt == wishesExisting().createdAt &&
+        wishesIncoming().lastActiveAt == request.time &&
+        wishesIncoming().diff(wishesExisting()).affectedKeys().hasOnly([
           'displayName', 'email', 'cardsCreated', 'lastActiveAt'
         ]);
 
       allow delete: if false;
-    }
-
-    match /admins/{uid} {
-      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
-      allow list, create, update, delete: if false;
     }
   }
 }

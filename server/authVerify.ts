@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import firebaseConfig from '../firebase-applet-config.json';
-import { SUPERADMIN_BOOTSTRAP_EMAIL } from '../src/config/app';
+import { serverFirebaseConfig as firebaseConfig } from './firebaseConfig';
+import { APP_CONFIG } from '../src/config/app';
 
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com')
@@ -47,32 +47,23 @@ export async function verifyFirebaseBearerToken(authHeader: string | undefined):
   }
 }
 
-function getAllowedAdminEmails(): Set<string> {
-  const raw = process.env.SUPERADMIN_EMAILS || SUPERADMIN_BOOTSTRAP_EMAIL;
-  return new Set(
-    raw
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
-}
-
 export async function checkIsSuperAdmin(user: VerifiedUser | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
   if (user.isSuperAdminClaim) return true;
-  if (user.email && getAllowedAdminEmails().has(user.email.toLowerCase())) {
-    return true;
-  }
 
-  // Fallback: check admins/{uid} in Firestore REST API using caller's verified token
+  // Check isAdmin boolean field on wishes_users/{uid} via Firestore REST API using caller's verified token
   try {
-    const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/admins/${encodeURIComponent(
+    const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${APP_CONFIG.collections.users}/${encodeURIComponent(
       user.uid
     )}?key=${firebaseConfig.apiKey}`;
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${user.token}` },
     });
-    return res.ok;
+    if (!res.ok) return false;
+    const doc = (await res.json()) as {
+      fields?: { isAdmin?: { booleanValue?: boolean } };
+    };
+    return doc.fields?.isAdmin?.booleanValue === true;
   } catch {
     return false;
   }

@@ -12,9 +12,42 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import { APP_CONFIG } from '../config/app';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { getTemplateById } from '../templates/data';
 import type { CardRecord, CardTelemetry, GuestDraft, ParticleKind, SentChannel } from '../types/card';
+
+export async function ensureUserProfile(user: User): Promise<void> {
+  if (!user.emailVerified) return;
+  const userRef = doc(db, APP_CONFIG.collections.users, user.uid);
+  const displayName = (user.displayName || user.email?.split('@')[0] || 'User').slice(0, 80);
+  const email = (user.email || '').slice(0, 160);
+  if (!email) return;
+
+  try {
+    const existing = await getDoc(userRef);
+    if (!existing.exists()) {
+      await setDoc(userRef, {
+        uid: user.uid,
+        displayName,
+        email,
+        cardsCreated: 0,
+        isAdmin: false,
+        createdAt: serverTimestamp(),
+        lastActiveAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(userRef, {
+        displayName,
+        email,
+        lastActiveAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal if user lacks verified token or offline
+  }
+}
 
 function tsToIso(value: unknown): string | null {
   if (!value) return null;
@@ -141,29 +174,35 @@ export async function createCardFromDraft(
   };
 
   try {
-    await setDoc(doc(db, 'cards', cardId), cardDoc);
+    await setDoc(doc(db, APP_CONFIG.collections.cards, cardId), cardDoc);
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `cards/${cardId}`);
+    handleFirestoreError(error, OperationType.CREATE, `${APP_CONFIG.collections.cards}/${cardId}`);
   }
 
   try {
-    const userRef = doc(db, 'users', user.uid);
+    const userRef = doc(db, APP_CONFIG.collections.users, user.uid);
     const existing = await getDoc(userRef);
-    const prevCount = existing.exists() ? Number(existing.data().cardsCreated || 0) : 0;
-    await setDoc(
-      userRef,
-      {
+    if (!existing.exists()) {
+      await setDoc(userRef, {
         uid: user.uid,
         displayName: ownerName,
         email: ownerEmail,
-        cardsCreated: prevCount + 1,
-        createdAt: existing.exists() ? existing.data().createdAt : serverTimestamp(),
+        cardsCreated: 1,
+        isAdmin: false,
+        createdAt: serverTimestamp(),
         lastActiveAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+      });
+    } else {
+      const prevCount = Number(existing.data().cardsCreated || 0);
+      await updateDoc(userRef, {
+        displayName: ownerName,
+        email: ownerEmail,
+        cardsCreated: prevCount + 1,
+        lastActiveAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+    handleFirestoreError(error, OperationType.WRITE, `${APP_CONFIG.collections.users}/${user.uid}`);
   }
 
   fetch('/api/cards/created', {
@@ -240,7 +279,7 @@ export async function updateExistingCardText(
   const template = getTemplateById(sanitized.templateId);
 
   try {
-    await updateDoc(doc(db, 'cards', cardId), {
+    await updateDoc(doc(db, APP_CONFIG.collections.cards, cardId), {
       templateId: template.id,
       occasion: template.occasion,
       toName: sanitized.toName,
@@ -253,10 +292,10 @@ export async function updateExistingCardText(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `cards/${cardId}`);
+    handleFirestoreError(error, OperationType.UPDATE, `${APP_CONFIG.collections.cards}/${cardId}`);
   }
 
-  const snap = await getDoc(doc(db, 'cards', cardId));
+  const snap = await getDoc(doc(db, APP_CONFIG.collections.cards, cardId));
   if (!snap.exists()) throw new Error('Card not found after update.');
   return docToCardRecord(snap.id, snap.data() as Record<string, unknown>);
 }
@@ -266,13 +305,13 @@ export async function recordCardSent(cardId: string, channel: SentChannel): Prom
   if (!user) return;
 
   try {
-    await updateDoc(doc(db, 'cards', cardId), {
+    await updateDoc(doc(db, APP_CONFIG.collections.cards, cardId), {
       sentVia: channel,
       sentAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `cards/${cardId}`);
+    handleFirestoreError(error, OperationType.UPDATE, `${APP_CONFIG.collections.cards}/${cardId}`);
   }
 
   try {
@@ -292,12 +331,12 @@ export async function softDeleteCard(cardId: string): Promise<void> {
   if (!user) throw new Error('Please sign in first.');
 
   try {
-    await updateDoc(doc(db, 'cards', cardId), {
+    await updateDoc(doc(db, APP_CONFIG.collections.cards, cardId), {
       status: 'deleted',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `cards/${cardId}`);
+    handleFirestoreError(error, OperationType.UPDATE, `${APP_CONFIG.collections.cards}/${cardId}`);
   }
 }
 
@@ -307,10 +346,10 @@ export async function deleteAllMyCards(): Promise<number> {
 
   let docs;
   try {
-    const q = query(collection(db, 'cards'), where('ownerUid', '==', user.uid), limit(200));
+    const q = query(collection(db, APP_CONFIG.collections.cards), where('ownerUid', '==', user.uid), limit(200));
     docs = await getDocs(q);
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'cards');
+    handleFirestoreError(error, OperationType.LIST, APP_CONFIG.collections.cards);
   }
 
   const activeDocs = docs.docs.filter((d) => d.data().status !== 'deleted');
@@ -327,7 +366,7 @@ export async function deleteAllMyCards(): Promise<number> {
   try {
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, 'cards');
+    handleFirestoreError(error, OperationType.UPDATE, APP_CONFIG.collections.cards);
   }
   return activeDocs.length;
 }
@@ -338,10 +377,10 @@ export async function fetchMyCards(): Promise<CardRecord[]> {
 
   let snapshot;
   try {
-    const q = query(collection(db, 'cards'), where('ownerUid', '==', user.uid), limit(100));
+    const q = query(collection(db, APP_CONFIG.collections.cards), where('ownerUid', '==', user.uid), limit(100));
     snapshot = await getDocs(q);
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'cards');
+    handleFirestoreError(error, OperationType.LIST, APP_CONFIG.collections.cards);
   }
 
   const cards = snapshot.docs
@@ -392,7 +431,7 @@ export async function fetchPublicCard(cardId: string): Promise<CardRecord | null
   if (res.status === 404) return null;
 
   try {
-    const snap = await getDoc(doc(db, 'cards', cardId));
+    const snap = await getDoc(doc(db, APP_CONFIG.collections.cards, cardId));
     if (!snap.exists()) return null;
     const card = docToCardRecord(snap.id, snap.data() as Record<string, unknown>);
     if (card.status !== 'ready' || card.flags.hidden) return null;

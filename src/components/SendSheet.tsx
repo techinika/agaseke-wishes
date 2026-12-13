@@ -132,7 +132,7 @@ export function SendSheet({ card, onClose, onSentRecorded, onOpenMyCards }: Send
           </p>
         )}
 
-        <div className="mt-6 pt-4 border-t border-black/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+        <div className="mt-6 pt-3 flex flex-wrap items-center justify-between gap-3">
           <a
             href={`/c/${encodeURIComponent(card.id)}?preview=1`}
             target="_blank"

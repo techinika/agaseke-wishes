@@ -1,8 +1,9 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import firebaseConfig from './firebase-applet-config.json';
+import { serverFirebaseConfig as firebaseConfig } from './server/firebaseConfig';
 import { APP_CONFIG } from './src/config/app';
 import { isValidCardId, generateCardId } from './src/lib/ids';
 import { validateAndSanitizeCard, sanitizePlainText } from './src/lib/sanitize';
@@ -49,7 +50,7 @@ function fromFirestoreValue(v: Record<string, unknown> | undefined): unknown {
 async function fetchPublicCardFromFirestoreRest(cardId: string): Promise<CardRecord | null> {
   if (!isValidCardId(cardId)) return null;
   try {
-    const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/cards/${encodeURIComponent(
+    const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${APP_CONFIG.collections.cards}/${encodeURIComponent(
       cardId
     )}?key=${firebaseConfig.apiKey}`;
     const res = await fetch(url);
@@ -455,7 +456,11 @@ async function startServer() {
             `<meta name="robots" content="noindex, nofollow" />\n</head>`
           );
         } else {
-          const origin = `${req.protocol}://${req.get('host')}`;
+          const envOrigin =
+            process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
+              ? process.env.APP_URL.replace(/\/$/, '')
+              : '';
+          const origin = envOrigin || `${req.protocol}://${req.get('host')}`;
           const ogTitle = escapeHtmlAttr(`A card for ${card.toName}`);
           const ogDesc = escapeHtmlAttr(`${card.fromName} sent you a festive card. Tap to open it.`);
           const ogImg = escapeHtmlAttr(`${origin}/api/og/${encodeURIComponent(card.id)}.png`);
@@ -498,7 +503,7 @@ async function startServer() {
     }
   });
 
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Agaseke Wishes server running on http://localhost:${PORT}`);
   });

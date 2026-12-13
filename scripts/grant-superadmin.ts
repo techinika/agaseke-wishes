@@ -1,16 +1,16 @@
 /**
  * One-off administrative script to grant the `role: "superadmin"` custom claim
- * (and fallback marker doc in admins/{uid}) to a Firebase Auth user by email.
+ * (and set isAdmin: true in wishes_users/{uid}) to a Firebase Auth user by email.
  *
- * Uses a Google service account JSON file via GOOGLE_APPLICATION_CREDENTIALS
- * and standard Firebase Auth / Firestore REST APIs (no extra SDK dependency).
+ * Uses FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, and FIREBASE_PROJECT_ID
+ * from environment variables (or .env) with standard Firebase REST APIs.
  *
  * Usage:
- *   GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json npx tsx scripts/grant-superadmin.ts user@example.com
+ *   npx tsx scripts/grant-superadmin.ts user@example.com
  */
-import fs from 'fs';
+import 'dotenv/config';
 import { importPKCS8, SignJWT } from 'jose';
-import firebaseConfig from '../firebase-applet-config.json';
+import { serverFirebaseConfig as firebaseConfig } from '../server/firebaseConfig';
 
 interface ServiceAccount {
   client_email: string;
@@ -49,15 +49,20 @@ async function getAccessToken(sa: ServiceAccount): Promise<string> {
 
 async function main() {
   const email = process.argv[2];
-  const credPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
-  if (!email || !credPath) {
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n').trim();
+  if (!email || !clientEmail || !privateKey) {
     console.error(
-      'Usage: GOOGLE_APPLICATION_CREDENTIALS=/path/to/sa.json npx tsx scripts/grant-superadmin.ts <user-email>'
+      'Missing user email or service account env vars (FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY).\nUsage: npx tsx scripts/grant-superadmin.ts <user-email>'
     );
     process.exit(1);
   }
 
-  const sa = JSON.parse(fs.readFileSync(credPath, 'utf8')) as ServiceAccount;
+  const sa: ServiceAccount = {
+    client_email: clientEmail,
+    private_key: privateKey,
+    project_id: firebaseConfig.projectId,
+  };
   const projectId = sa.project_id || firebaseConfig.projectId;
   const accessToken = await getAccessToken(sa);
 
@@ -101,9 +106,9 @@ async function main() {
     throw new Error(`Failed to set custom claim: ${await updateRes.text()}`);
   }
 
-  // 3. Write fallback marker doc admins/{uid}
+  // 3. Set isAdmin: true on wishes_users/{uid}
   const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
-  const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents/admins/${user.localId}`;
+  const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents/wishes_users/${user.localId}?updateMask.fieldPaths=uid&updateMask.fieldPaths=email&updateMask.fieldPaths=isAdmin&updateMask.fieldPaths=lastActiveAt`;
   await fetch(docUrl, {
     method: 'PATCH',
     headers: {
@@ -113,13 +118,14 @@ async function main() {
     body: JSON.stringify({
       fields: {
         uid: { stringValue: user.localId },
-        role: { stringValue: 'superadmin' },
-        createdAt: { timestampValue: new Date().toISOString() },
+        email: { stringValue: email },
+        isAdmin: { booleanValue: true },
+        lastActiveAt: { timestampValue: new Date().toISOString() },
       },
     }),
   });
 
-  console.log(`Granted superadmin role to ${email} (uid=${user.localId}). Sign out and back in to refresh token.`);
+  console.log(`Granted admin access (isAdmin=true) to ${email} (uid=${user.localId}).`);
 }
 
 main().catch((err) => {

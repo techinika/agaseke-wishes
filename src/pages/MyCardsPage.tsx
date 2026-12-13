@@ -205,7 +205,7 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/5 dark:border-white/10">
+                  <div className="flex flex-wrap items-center gap-2 pt-3">
                     <button
                       type="button"
                       onClick={() => setActiveSendCard(card)}

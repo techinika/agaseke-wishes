@@ -379,7 +379,7 @@ export function EnvelopeCardExperience({
                     </div>
                   </div>
 
-                  <div className="pt-4 mt-4 border-t border-black/10 flex items-end justify-between gap-2">
+                  <div className="pt-5 mt-4 flex items-end justify-between gap-2">
                     <div>
                       <p className="text-xs text-zinc-500">With warmth,</p>
                       <p

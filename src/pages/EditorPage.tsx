@@ -83,7 +83,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
 
     let cancelled = false;
     setLoadingEdit(true);
-    getDoc(doc(db, 'cards', editCardId))
+    getDoc(doc(db, APP_CONFIG.collections.cards, editCardId))
       .then((snap) => {
         if (cancelled) return;
         if (!snap.exists()) {
@@ -418,7 +418,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
                         {draft.message || template.messages[0]}
                       </p>
                     </div>
-                    <div className="pt-3 border-t border-black/10">
+                    <div className="pt-4">
                       <p className="text-[11px] text-zinc-500">With warmth,</p>
                       <p
                         className="text-2xl leading-tight"
@@ -558,7 +558,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
             </div>
 
             {/* Festive Color Theme Customization */}
-            <div className="pt-3 border-t border-black/10 dark:border-white/10">
+            <div className="rounded-xl bg-cream/60 dark:bg-zinc-950/60 p-4">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-semibold inline-flex items-center gap-1.5">
                   <Palette className="w-4 h-4 text-agaseke-red" />
@@ -619,7 +619,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
             </div>
 
             {/* 3D Opening Confetti & Particle Customization */}
-            <div className="pt-3 border-t border-black/10 dark:border-white/10">
+            <div className="rounded-xl bg-cream/60 dark:bg-zinc-950/60 p-4">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-semibold inline-flex items-center gap-1.5">
                   <PartyPopper className="w-4 h-4 text-agaseke-red" />
@@ -671,7 +671,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
       )}
 
       {/* Mobile Sticky Primary CTA (compact bar above bottom nav, <=15% viewport height) */}
-      <div className="md:hidden fixed bottom-14 left-0 right-0 z-30 px-4 py-2.5 bg-cream/95 dark:bg-ink/95 backdrop-blur-md border-t border-black/10 dark:border-white/10">
+      <div className="md:hidden fixed bottom-14 left-0 right-0 z-30 px-4 py-2.5 bg-cream/95 dark:bg-ink/95 backdrop-blur-md shadow-[0_-6px_18px_rgba(0,0,0,0.06)]">
         <button
           type="button"
           disabled={submitting}

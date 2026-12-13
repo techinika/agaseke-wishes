@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth, signInWithGooglePopup, signOutFirebase } from '../lib/firebase';
+import { ensureUserProfile } from '../lib/cardsApi';
 
 interface AuthContextValue {
   user: User | null;
@@ -23,6 +24,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(firebaseUser);
       if (firebaseUser) {
         try {
+          await ensureUserProfile(firebaseUser);
           const token = await firebaseUser.getIdToken();
           const res = await fetch('/api/auth/me', {
             headers: { Authorization: `Bearer ${token}` },

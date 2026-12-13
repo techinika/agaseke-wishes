@@ -154,8 +154,8 @@ export function AppShell({
 
       {/* Quiet Footer */}
       <footer
-        className={`border-t border-black/10 dark:border-white/10 py-6 px-4 text-center text-xs text-zinc-600 dark:text-zinc-400 ${
-          hideBottomNav ? '' : 'mb-16 md:mb-0'
+        className={`bg-[#F3E5D3]/70 dark:bg-zinc-950 py-8 px-4 text-center text-xs text-zinc-600 dark:text-zinc-400 ${
+          hideBottomNav ? '' : 'mb-14 md:mb-0'
         }`}
       >
         <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">

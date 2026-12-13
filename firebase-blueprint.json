@@ -1,7 +1,7 @@
 {
   "entities": {
-    "Card": {
-      "title": "Card",
+    "WishesCard": {
+      "title": "WishesCard",
       "description": "A greeting card created by an authenticated user with a public unguessable ID.",
       "type": "object",
       "properties": {
@@ -125,31 +125,9 @@
         "flags"
       ]
     },
-    "AdminMarker": {
-      "title": "AdminMarker",
-      "description": "Fallback marker document indicating a super admin user ID.",
-      "type": "object",
-      "properties": {
-        "uid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "role": {
-          "type": "string",
-          "enum": ["superadmin"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["uid", "role", "createdAt"]
-    },
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "Sender profile metadata used for rate limiting and creator outreach list.",
+    "WishesUserProfile": {
+      "title": "WishesUserProfile",
+      "description": "Sender profile metadata including admin role flag and creator outreach list.",
       "type": "object",
       "properties": {
         "uid": {
@@ -171,6 +149,9 @@
         "cardsCreated": {
           "type": "number"
         },
+        "isAdmin": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -180,21 +161,17 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "displayName", "email", "cardsCreated", "createdAt", "lastActiveAt"]
+      "required": ["uid", "displayName", "email", "cardsCreated", "isAdmin", "createdAt", "lastActiveAt"]
     }
   },
   "firestore": {
-    "/cards/{cardId}": {
-      "schema": { "$ref": "#/entities/Card" },
+    "/wishes_cards/{cardId}": {
+      "schema": { "$ref": "#/entities/WishesCard" },
       "description": "Greeting cards indexed by unguessable 12-char public cardId."
     },
-    "/admins/{uid}": {
-      "schema": { "$ref": "#/entities/AdminMarker" },
-      "description": "Super admin fallback role markers."
-    },
-    "/users/{uid}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Authenticated sender profile records."
+    "/wishes_users/{uid}": {
+      "schema": { "$ref": "#/entities/WishesUserProfile" },
+      "description": "Authenticated sender profiles with isAdmin role boolean."
     }
   }
 }

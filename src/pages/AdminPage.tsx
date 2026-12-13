@@ -13,6 +13,7 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { Copy, Download, Eye, EyeOff, ExternalLink, Search, ShieldAlert, Trash2 } from 'lucide-react';
+import { APP_CONFIG } from '../config/app';
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { docToCardRecord } from '../lib/cardsApi';
@@ -41,6 +42,7 @@ interface SenderUserRow {
   uid: string;
   displayName: string;
   email: string;
+  isAdmin: boolean;
   cardsCreated: number;
   cardsOpened: number;
   lastActiveAt: string;
@@ -111,13 +113,13 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
         fetch('/api/admin/overview', {
           headers: { Authorization: `Bearer ${token}` },
         }),
-        getDocs(query(collection(db, 'cards'), orderBy('createdAt', 'desc'), orderBy(documentId()), limit(25))).catch(
-          async () => {
-            // Fallback query if composite index is still building
-            return getDocs(query(collection(db, 'cards'), limit(50)));
-          }
-        ),
-        getDocs(query(collection(db, 'users'), limit(100))).catch(() => null),
+        getDocs(
+          query(collection(db, APP_CONFIG.collections.cards), orderBy('createdAt', 'desc'), orderBy(documentId()), limit(25))
+        ).catch(async () => {
+          // Fallback query if composite index is still building
+          return getDocs(query(collection(db, APP_CONFIG.collections.cards), limit(50)));
+        }),
+        getDocs(query(collection(db, APP_CONFIG.collections.users), limit(100))).catch(() => null),
       ]);
 
       let tMap: Record<string, CardTelemetry> = {};
@@ -168,6 +170,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
             uid: d.id,
             displayName: String(data.displayName || ''),
             email: String(data.email || ''),
+            isAdmin: Boolean(data.isAdmin),
             cardsCreated: Number(data.cardsCreated || 0),
             cardsOpened: openedByUid.get(d.id) || 0,
             lastActiveAt: lastIso,
@@ -176,7 +179,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
         setSenderUsers(uRows);
       }
     } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, 'cards');
+      handleFirestoreError(error, OperationType.LIST, APP_CONFIG.collections.cards);
     } finally {
       setLoading(false);
     }
@@ -193,7 +196,13 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
   const loadNextPage = async () => {
     if (!lastDoc) return;
     const snap = await getDocs(
-      query(collection(db, 'cards'), orderBy('createdAt', 'desc'), orderBy(documentId()), startAfter(lastDoc), limit(25))
+      query(
+        collection(db, APP_CONFIG.collections.cards),
+        orderBy('createdAt', 'desc'),
+        orderBy(documentId()),
+        startAfter(lastDoc),
+        limit(25)
+      )
     );
     const nextCards = snap.docs.map((d) => {
       const c = docToCardRecord(d.id, d.data() as Record<string, unknown>);
@@ -381,7 +390,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
 
       if (action === 'hide_card' || action === 'unhide_card') {
         const hidden = action === 'hide_card';
-        await updateDoc(doc(db, 'cards', card.id), {
+        await updateDoc(doc(db, APP_CONFIG.collections.cards, card.id), {
           'flags.hidden': hidden,
           updatedAt: serverTimestamp(),
         }).catch(() => {});
@@ -389,7 +398,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
       }
 
       if (action === 'delete_card') {
-        await updateDoc(doc(db, 'cards', card.id), {
+        await updateDoc(doc(db, APP_CONFIG.collections.cards, card.id), {
           status: 'deleted',
           updatedAt: serverTimestamp(),
         }).catch(() => {});
@@ -834,6 +843,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                     <tr className="border-b border-black/10 dark:border-white/10 text-zinc-500">
                       <th className="p-3 font-semibold">Name</th>
                       <th className="p-3 font-semibold">Email</th>
+                      <th className="p-3 font-semibold">Role</th>
                       <th className="p-3 font-semibold">Cards created</th>
                       <th className="p-3 font-semibold">Cards opened</th>
                       <th className="p-3 font-semibold">Last active</th>
@@ -844,6 +854,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                       <tr key={u.uid} className="border-b border-black/5 dark:border-white/5">
                         <td className="p-3 font-medium">{u.displayName}</td>
                         <td className="p-3">{u.email}</td>
+                        <td className="p-3">{u.isAdmin ? 'Admin' : 'User'}</td>
                         <td className="p-3">{u.cardsCreated}</td>
                         <td className="p-3">{u.cardsOpened}</td>
                         <td className="p-3">{u.lastActiveAt.slice(0, 16).replace('T', ' ')}</td>
