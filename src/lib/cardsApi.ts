@@ -15,8 +15,37 @@ import {
 import type { User } from 'firebase/auth';
 import { APP_CONFIG } from '../config/app';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { generateCardId } from './ids';
+import { validateAndSanitizeCard } from './sanitize';
 import { getTemplateById } from '../templates/data';
 import type { CardRecord, CardTelemetry, GuestDraft, ParticleKind, SentChannel } from '../types/card';
+
+export async function tryFetchJson<T>(
+  url: string,
+  init?: RequestInit
+): Promise<{ available: true; ok: boolean; status: number; data: T } | { available: false }> {
+  try {
+    const res = await fetch(url, init);
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return { available: false };
+    }
+    const data = (await res.json()) as T;
+    return { available: true, ok: res.ok, status: res.status, data };
+  } catch {
+    return { available: false };
+  }
+}
+
+export async function checkUserIsAdmin(uid: string): Promise<boolean> {
+  if (!uid) return false;
+  try {
+    const snap = await getDoc(doc(db, APP_CONFIG.collections.users, uid));
+    return snap.exists() && snap.data()?.isAdmin === true;
+  } catch {
+    return false;
+  }
+}
 
 export async function ensureUserProfile(user: User): Promise<void> {
   if (!user.emailVerified) return;
@@ -109,7 +138,21 @@ export async function createCardFromDraft(
   if (!user) throw new Error('Please sign in with Google first.');
 
   const headers = await authHeaders();
-  const res = await fetch('/api/cards/validate', {
+  const apiRes = await tryFetchJson<{
+    ok?: boolean;
+    error?: string;
+    cardId?: string;
+    sanitized?: {
+      templateId: string;
+      toName: string;
+      fromName: string;
+      message: string;
+      customTitle?: string;
+      customParticles?: ParticleKind;
+      customPaletteKey?: string;
+      locale: 'en' | 'rw' | 'fr';
+    };
+  }>('/api/cards/validate', {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -125,24 +168,42 @@ export async function createCardFromDraft(
     }),
   });
 
-  const payload = await res.json();
-  if (!res.ok || !payload.ok) {
-    throw new Error(payload.error || 'Could not validate card.');
-  }
-
-  const { cardId, sanitized } = payload as {
-    cardId: string;
-    sanitized: {
-      templateId: string;
-      toName: string;
-      fromName: string;
-      message: string;
-      customTitle?: string;
-      customParticles?: ParticleKind;
-      customPaletteKey?: string;
-      locale: 'en' | 'rw' | 'fr';
-    };
+  let cardId: string;
+  let sanitized: {
+    templateId: string;
+    toName: string;
+    fromName: string;
+    message: string;
+    customTitle?: string;
+    customParticles?: ParticleKind;
+    customPaletteKey?: string;
+    locale: 'en' | 'rw' | 'fr';
   };
+
+  if (apiRes.available) {
+    if (!apiRes.ok || !apiRes.data.ok || !apiRes.data.cardId || !apiRes.data.sanitized) {
+      throw new Error(apiRes.data.error || 'Could not validate card.');
+    }
+    cardId = apiRes.data.cardId;
+    sanitized = apiRes.data.sanitized;
+  } else {
+    const check = validateAndSanitizeCard({
+      templateId: draft.templateId,
+      toName: draft.toName,
+      fromName: draft.fromName,
+      message: draft.message,
+      customTitle: draft.customTitle,
+      customParticles: draft.customParticles,
+      customPaletteKey: draft.customPaletteKey,
+      locale: draft.locale,
+      isVerifiedUser: user.emailVerified,
+    });
+    if (!check.ok || !check.sanitized) {
+      throw new Error(check.error || 'Could not validate card.');
+    }
+    cardId = generateCardId();
+    sanitized = check.sanitized;
+  }
 
   const template = getTemplateById(sanitized.templateId);
   const ownerName = (user.displayName || user.email?.split('@')[0] || sanitized.fromName).slice(0, 80);
@@ -261,7 +322,20 @@ export async function updateExistingCardText(
   if (!user) throw new Error('Please sign in with Google first.');
 
   const headers = await authHeaders();
-  const res = await fetch('/api/cards/validate', {
+  const apiRes = await tryFetchJson<{
+    ok?: boolean;
+    error?: string;
+    sanitized?: {
+      templateId: string;
+      toName: string;
+      fromName: string;
+      message: string;
+      customTitle?: string;
+      customParticles?: ParticleKind;
+      customPaletteKey?: string;
+      locale: 'en' | 'rw' | 'fr';
+    };
+  }>('/api/cards/validate', {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -270,12 +344,33 @@ export async function updateExistingCardText(
     }),
   });
 
-  const payload = await res.json();
-  if (!res.ok || !payload.ok) {
-    throw new Error(payload.error || 'Could not validate card updates.');
+  let sanitized: {
+    templateId: string;
+    toName: string;
+    fromName: string;
+    message: string;
+    customTitle?: string;
+    customParticles?: ParticleKind;
+    customPaletteKey?: string;
+    locale: 'en' | 'rw' | 'fr';
+  };
+
+  if (apiRes.available) {
+    if (!apiRes.ok || !apiRes.data.ok || !apiRes.data.sanitized) {
+      throw new Error(apiRes.data.error || 'Could not validate card updates.');
+    }
+    sanitized = apiRes.data.sanitized;
+  } else {
+    const check = validateAndSanitizeCard({
+      ...updates,
+      isVerifiedUser: user.emailVerified,
+    });
+    if (!check.ok || !check.sanitized) {
+      throw new Error(check.error || 'Could not validate card updates.');
+    }
+    sanitized = check.sanitized;
   }
 
-  const { sanitized } = payload;
   const template = getTemplateById(sanitized.templateId);
 
   try {
@@ -393,13 +488,13 @@ export async function fetchMyCards(): Promise<CardRecord[]> {
   try {
     const token = await user.getIdToken();
     const ids = cards.map((c) => c.id).join(',');
-    const res = await fetch(`/api/cards/telemetry?ids=${encodeURIComponent(ids)}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { telemetry: Record<string, CardTelemetry> };
+    const apiRes = await tryFetchJson<{ telemetry?: Record<string, CardTelemetry> }>(
+      `/api/cards/telemetry?ids=${encodeURIComponent(ids)}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (apiRes.available && apiRes.ok) {
       for (const card of cards) {
-        const t = data.telemetry?.[card.id];
+        const t = apiRes.data.telemetry?.[card.id];
         if (t) {
           card.viewCount = Math.max(card.viewCount, t.viewCount);
           card.firstViewedAt = t.firstViewedAt || card.firstViewedAt;
@@ -423,12 +518,15 @@ export async function fetchMyCards(): Promise<CardRecord[]> {
 }
 
 export async function fetchPublicCard(cardId: string): Promise<CardRecord | null> {
-  const res = await fetch(`/api/cards/${encodeURIComponent(cardId)}/public`);
-  if (res.ok) {
-    const data = await res.json();
-    return data.card as CardRecord;
+  const apiRes = await tryFetchJson<{ ok?: boolean; card?: CardRecord }>(
+    `/api/cards/${encodeURIComponent(cardId)}/public`
+  );
+  if (apiRes.available) {
+    if (apiRes.ok && apiRes.data.card) {
+      return apiRes.data.card;
+    }
+    if (apiRes.status === 404) return null;
   }
-  if (res.status === 404) return null;
 
   try {
     const snap = await getDoc(doc(db, APP_CONFIG.collections.cards, cardId));

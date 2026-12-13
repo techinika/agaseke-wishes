@@ -16,7 +16,7 @@ import { Copy, Download, Eye, EyeOff, ExternalLink, Search, ShieldAlert, Trash2 
 import { APP_CONFIG } from '../config/app';
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { docToCardRecord } from '../lib/cardsApi';
+import { docToCardRecord, tryFetchJson } from '../lib/cardsApi';
 import { getPublicCardUrl } from '../lib/share';
 import { TEMPLATES } from '../templates/data';
 import type { AdminAuditEntry, CardRecord, CardTelemetry, DailyMetricPoint } from '../types/card';
@@ -110,7 +110,11 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
     try {
       const token = await getIdToken();
       const [overviewRes, cardsSnap, usersSnap] = await Promise.all([
-        fetch('/api/admin/overview', {
+        tryFetchJson<{
+          cards?: Record<string, CardTelemetry>;
+          daily?: DailyMetricPoint[];
+          audit?: AdminAuditEntry[];
+        }>('/api/admin/overview', {
           headers: { Authorization: `Bearer ${token}` },
         }),
         getDocs(
@@ -123,12 +127,11 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
       ]);
 
       let tMap: Record<string, CardTelemetry> = {};
-      if (overviewRes.ok) {
-        const overviewJson = await overviewRes.json();
-        tMap = overviewJson.cards || {};
+      if (overviewRes.available && overviewRes.ok) {
+        tMap = overviewRes.data.cards || {};
         setTelemetryMap(tMap);
-        setDailyMetrics(overviewJson.daily || []);
-        setAuditLogs(overviewJson.audit || []);
+        setDailyMetrics(overviewRes.data.daily || []);
+        setAuditLogs(overviewRes.data.audit || []);
       }
 
       const loadedCards = cardsSnap.docs.map((d) => {
@@ -370,40 +373,43 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
         ? 'Moderating reported or hidden card'
         : `Admin ${action.replace('_', ' ')}`;
 
-    const res = await fetch(`/api/admin/cards/${encodeURIComponent(card.id)}/moderate`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ action, reason, forceFlagged: card.flags.reported || card.flags.hidden }),
-    });
-
-    if (res.ok) {
-      const json = await res.json();
-      if (json.audit) setAuditLogs((prev) => [json.audit, ...prev]);
-
-      if (action === 'reveal_message') {
-        setRevealedCard(card);
-        return;
+    const apiRes = await tryFetchJson<{ audit?: AdminAuditEntry }>(
+      `/api/admin/cards/${encodeURIComponent(card.id)}/moderate`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action, reason, forceFlagged: card.flags.reported || card.flags.hidden }),
       }
+    );
 
-      if (action === 'hide_card' || action === 'unhide_card') {
-        const hidden = action === 'hide_card';
-        await updateDoc(doc(db, APP_CONFIG.collections.cards, card.id), {
-          'flags.hidden': hidden,
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
-        setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, flags: { ...c.flags, hidden } } : c)));
-      }
+    if (apiRes.available && !apiRes.ok) return;
+    if (apiRes.available && apiRes.data.audit) {
+      setAuditLogs((prev) => [apiRes.data.audit!, ...prev]);
+    }
 
-      if (action === 'delete_card') {
-        await updateDoc(doc(db, APP_CONFIG.collections.cards, card.id), {
-          status: 'deleted',
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
-        setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, status: 'deleted' } : c)));
-      }
+    if (action === 'reveal_message') {
+      setRevealedCard(card);
+      return;
+    }
+
+    if (action === 'hide_card' || action === 'unhide_card') {
+      const hidden = action === 'hide_card';
+      await updateDoc(doc(db, APP_CONFIG.collections.cards, card.id), {
+        'flags.hidden': hidden,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+      setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, flags: { ...c.flags, hidden } } : c)));
+    }
+
+    if (action === 'delete_card') {
+      await updateDoc(doc(db, APP_CONFIG.collections.cards, card.id), {
+        status: 'deleted',
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+      setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, status: 'deleted' } : c)));
     }
   };
 

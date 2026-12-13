@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth, signInWithGooglePopup, signOutFirebase } from '../lib/firebase';
-import { ensureUserProfile } from '../lib/cardsApi';
+import { checkUserIsAdmin, ensureUserProfile, tryFetchJson } from '../lib/cardsApi';
 
 interface AuthContextValue {
   user: User | null;
@@ -26,14 +26,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           await ensureUserProfile(firebaseUser);
           const token = await firebaseUser.getIdToken();
-          const res = await fetch('/api/auth/me', {
+          const apiRes = await tryFetchJson<{ isAdmin?: boolean }>('/api/auth/me', {
             headers: { Authorization: `Bearer ${token}` },
           });
-          if (res.ok) {
-            const data = await res.json();
-            setIsAdmin(Boolean(data.isAdmin));
+          if (apiRes.available) {
+            setIsAdmin(apiRes.ok ? Boolean(apiRes.data.isAdmin) : false);
           } else {
-            setIsAdmin(false);
+            setIsAdmin(await checkUserIsAdmin(firebaseUser.uid));
           }
         } catch {
           setIsAdmin(false);
