@@ -1,0 +1,403 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { getTemplateById } from '../templates/data';
+import type { CardRecord, CardTelemetry, GuestDraft, ParticleKind, SentChannel } from '../types/card';
+
+function tsToIso(value: unknown): string | null {
+  if (!value) return null;
+  if (value instanceof Timestamp) return value.toDate().toISOString();
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object' && value !== null && 'seconds' in value) {
+    const sec = Number((value as { seconds: number }).seconds);
+    return new Date(sec * 1000).toISOString();
+  }
+  return null;
+}
+
+export function docToCardRecord(id: string, data: Record<string, unknown>): CardRecord {
+  return {
+    id,
+    ownerUid: String(data.ownerUid || ''),
+    ownerName: String(data.ownerName || ''),
+    ownerEmail: data.ownerEmail ? String(data.ownerEmail) : undefined,
+    templateId: String(data.templateId || 'xmas-friend'),
+    occasion: (data.occasion as CardRecord['occasion']) || 'friend',
+    toName: String(data.toName || ''),
+    fromName: String(data.fromName || ''),
+    message: String(data.message || ''),
+    customTitle: data.customTitle ? String(data.customTitle) : undefined,
+    customParticles: data.customParticles ? (String(data.customParticles) as ParticleKind) : undefined,
+    customPaletteKey: data.customPaletteKey ? String(data.customPaletteKey) : undefined,
+    locale: (data.locale as CardRecord['locale']) || 'en',
+    status: (data.status as CardRecord['status']) || 'ready',
+    sentVia: (data.sentVia as SentChannel | null) || null,
+    sentAt: tsToIso(data.sentAt),
+    createdAt: tsToIso(data.createdAt) || new Date().toISOString(),
+    updatedAt: tsToIso(data.updatedAt) || new Date().toISOString(),
+    viewCount: typeof data.viewCount === 'number' ? data.viewCount : 0,
+    firstViewedAt: tsToIso(data.firstViewedAt),
+    lastViewedAt: tsToIso(data.lastViewedAt),
+    flags: {
+      reported: Boolean((data.flags as Record<string, unknown> | undefined)?.reported),
+      hidden: Boolean((data.flags as Record<string, unknown> | undefined)?.hidden),
+    },
+  };
+}
+
+async function authHeaders(): Promise<HeadersInit> {
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw new Error('You must sign in with Google to save and share cards.');
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  };
+}
+
+export async function createCardFromDraft(
+  draft: Pick<
+    GuestDraft,
+    'templateId' | 'toName' | 'fromName' | 'message' | 'customTitle' | 'customParticles' | 'customPaletteKey' | 'locale'
+  >
+): Promise<CardRecord> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Please sign in with Google first.');
+
+  const headers = await authHeaders();
+  const res = await fetch('/api/cards/validate', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      templateId: draft.templateId,
+      toName: draft.toName,
+      fromName: draft.fromName,
+      message: draft.message,
+      customTitle: draft.customTitle,
+      customParticles: draft.customParticles,
+      customPaletteKey: draft.customPaletteKey,
+      locale: draft.locale,
+      mode: 'create',
+    }),
+  });
+
+  const payload = await res.json();
+  if (!res.ok || !payload.ok) {
+    throw new Error(payload.error || 'Could not validate card.');
+  }
+
+  const { cardId, sanitized } = payload as {
+    cardId: string;
+    sanitized: {
+      templateId: string;
+      toName: string;
+      fromName: string;
+      message: string;
+      customTitle?: string;
+      customParticles?: ParticleKind;
+      customPaletteKey?: string;
+      locale: 'en' | 'rw' | 'fr';
+    };
+  };
+
+  const template = getTemplateById(sanitized.templateId);
+  const ownerName = (user.displayName || user.email?.split('@')[0] || sanitized.fromName).slice(0, 80);
+  const ownerEmail = (user.email || '').slice(0, 160);
+
+  const cardDoc = {
+    id: cardId,
+    ownerUid: user.uid,
+    ownerName,
+    ownerEmail,
+    templateId: template.id,
+    occasion: template.occasion,
+    toName: sanitized.toName,
+    fromName: sanitized.fromName,
+    message: sanitized.message,
+    ...(sanitized.customTitle ? { customTitle: sanitized.customTitle } : {}),
+    ...(sanitized.customParticles ? { customParticles: sanitized.customParticles } : {}),
+    ...(sanitized.customPaletteKey ? { customPaletteKey: sanitized.customPaletteKey } : {}),
+    locale: sanitized.locale,
+    status: 'ready',
+    sentVia: null,
+    sentAt: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    viewCount: 0,
+    firstViewedAt: null,
+    lastViewedAt: null,
+    flags: { reported: false, hidden: false },
+  };
+
+  try {
+    await setDoc(doc(db, 'cards', cardId), cardDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cards/${cardId}`);
+  }
+
+  try {
+    const userRef = doc(db, 'users', user.uid);
+    const existing = await getDoc(userRef);
+    const prevCount = existing.exists() ? Number(existing.data().cardsCreated || 0) : 0;
+    await setDoc(
+      userRef,
+      {
+        uid: user.uid,
+        displayName: ownerName,
+        email: ownerEmail,
+        cardsCreated: prevCount + 1,
+        createdAt: existing.exists() ? existing.data().createdAt : serverTimestamp(),
+        lastActiveAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+  }
+
+  fetch('/api/cards/created', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      cardId,
+      templateId: template.id,
+      occasion: template.occasion,
+      ownerName,
+      ownerEmail,
+    }),
+  }).catch(() => {});
+
+  const nowIso = new Date().toISOString();
+  return {
+    id: cardId,
+    ownerUid: user.uid,
+    ownerName,
+    ownerEmail,
+    templateId: template.id,
+    occasion: template.occasion,
+    toName: sanitized.toName,
+    fromName: sanitized.fromName,
+    message: sanitized.message,
+    customTitle: sanitized.customTitle,
+    customParticles: sanitized.customParticles,
+    customPaletteKey: sanitized.customPaletteKey,
+    locale: sanitized.locale,
+    status: 'ready',
+    sentVia: null,
+    sentAt: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    viewCount: 0,
+    firstViewedAt: null,
+    lastViewedAt: null,
+    flags: { reported: false, hidden: false },
+  };
+}
+
+export async function updateExistingCardText(
+  cardId: string,
+  updates: {
+    templateId: string;
+    toName: string;
+    fromName: string;
+    message: string;
+    customTitle?: string;
+    customParticles?: ParticleKind;
+    customPaletteKey?: string;
+    locale: 'en' | 'rw' | 'fr';
+  }
+): Promise<CardRecord> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Please sign in with Google first.');
+
+  const headers = await authHeaders();
+  const res = await fetch('/api/cards/validate', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      ...updates,
+      mode: 'update',
+    }),
+  });
+
+  const payload = await res.json();
+  if (!res.ok || !payload.ok) {
+    throw new Error(payload.error || 'Could not validate card updates.');
+  }
+
+  const { sanitized } = payload;
+  const template = getTemplateById(sanitized.templateId);
+
+  try {
+    await updateDoc(doc(db, 'cards', cardId), {
+      templateId: template.id,
+      occasion: template.occasion,
+      toName: sanitized.toName,
+      fromName: sanitized.fromName,
+      message: sanitized.message,
+      customTitle: sanitized.customTitle || null,
+      customParticles: sanitized.customParticles || null,
+      customPaletteKey: sanitized.customPaletteKey || null,
+      locale: sanitized.locale,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cards/${cardId}`);
+  }
+
+  const snap = await getDoc(doc(db, 'cards', cardId));
+  if (!snap.exists()) throw new Error('Card not found after update.');
+  return docToCardRecord(snap.id, snap.data() as Record<string, unknown>);
+}
+
+export async function recordCardSent(cardId: string, channel: SentChannel): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+
+  try {
+    await updateDoc(doc(db, 'cards', cardId), {
+      sentVia: channel,
+      sentAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cards/${cardId}`);
+  }
+
+  try {
+    const headers = await authHeaders();
+    await fetch(`/api/cards/${encodeURIComponent(cardId)}/sent`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ channel }),
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function softDeleteCard(cardId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Please sign in first.');
+
+  try {
+    await updateDoc(doc(db, 'cards', cardId), {
+      status: 'deleted',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cards/${cardId}`);
+  }
+}
+
+export async function deleteAllMyCards(): Promise<number> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Please sign in first.');
+
+  let docs;
+  try {
+    const q = query(collection(db, 'cards'), where('ownerUid', '==', user.uid), limit(200));
+    docs = await getDocs(q);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'cards');
+  }
+
+  const activeDocs = docs.docs.filter((d) => d.data().status !== 'deleted');
+  if (activeDocs.length === 0) return 0;
+
+  const batch = writeBatch(db);
+  for (const d of activeDocs) {
+    batch.update(d.ref, {
+      status: 'deleted',
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'cards');
+  }
+  return activeDocs.length;
+}
+
+export async function fetchMyCards(): Promise<CardRecord[]> {
+  const user = auth.currentUser;
+  if (!user) return [];
+
+  let snapshot;
+  try {
+    const q = query(collection(db, 'cards'), where('ownerUid', '==', user.uid), limit(100));
+    snapshot = await getDocs(q);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'cards');
+  }
+
+  const cards = snapshot.docs
+    .map((d) => docToCardRecord(d.id, d.data() as Record<string, unknown>))
+    .filter((c) => c.status === 'ready')
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  if (cards.length === 0) return [];
+
+  try {
+    const token = await user.getIdToken();
+    const ids = cards.map((c) => c.id).join(',');
+    const res = await fetch(`/api/cards/telemetry?ids=${encodeURIComponent(ids)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { telemetry: Record<string, CardTelemetry> };
+      for (const card of cards) {
+        const t = data.telemetry?.[card.id];
+        if (t) {
+          card.viewCount = Math.max(card.viewCount, t.viewCount);
+          card.firstViewedAt = t.firstViewedAt || card.firstViewedAt;
+          card.lastViewedAt = t.lastViewedAt || card.lastViewedAt;
+          card.flags = {
+            reported: card.flags.reported || t.reported,
+            hidden: card.flags.hidden || t.hidden,
+          };
+          if (t.sentVia && !card.sentVia) {
+            card.sentVia = t.sentVia;
+            card.sentAt = t.sentAt || card.sentAt;
+          }
+        }
+      }
+    }
+  } catch {
+    // Graceful fallback to Firestore fields
+  }
+
+  return cards;
+}
+
+export async function fetchPublicCard(cardId: string): Promise<CardRecord | null> {
+  const res = await fetch(`/api/cards/${encodeURIComponent(cardId)}/public`);
+  if (res.ok) {
+    const data = await res.json();
+    return data.card as CardRecord;
+  }
+  if (res.status === 404) return null;
+
+  try {
+    const snap = await getDoc(doc(db, 'cards', cardId));
+    if (!snap.exists()) return null;
+    const card = docToCardRecord(snap.id, snap.data() as Record<string, unknown>);
+    if (card.status !== 'ready' || card.flags.hidden) return null;
+    return card;
+  } catch {
+    return null;
+  }
+}

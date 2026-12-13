@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "Card": {
+      "title": "Card",
+      "description": "A greeting card created by an authenticated user with a public unguessable ID.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 12,
+          "pattern": "^[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz]+$",
+          "description": "Cryptographically random public card ID matching the document ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ownerEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "templateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "occasion": {
+          "type": "string",
+          "enum": ["wishes", "friend", "love", "thanks", "family", "team", "peace"]
+        },
+        "toName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "fromName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "customTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "customParticles": {
+          "type": "string",
+          "enum": ["confetti", "snow", "gold-sparkles", "fireworks", "sun-motes", "rising-stars", "petals"]
+        },
+        "customPaletteKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "locale": {
+          "type": "string",
+          "enum": ["en", "rw", "fr"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ready", "deleted"]
+        },
+        "sentVia": {
+          "type": "string",
+          "enum": ["whatsapp", "email", "copied"]
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "viewCount": {
+          "type": "number"
+        },
+        "firstViewedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastViewedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "flags": {
+          "type": "object",
+          "description": "Moderation flags with reported and hidden booleans."
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "ownerName",
+        "templateId",
+        "occasion",
+        "toName",
+        "fromName",
+        "message",
+        "locale",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "viewCount",
+        "flags"
+      ]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Fallback marker document indicating a super admin user ID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["superadmin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Sender profile metadata used for rate limiting and creator outreach list.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "cardsCreated": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "cardsCreated", "createdAt", "lastActiveAt"]
+    }
+  },
+  "firestore": {
+    "/cards/{cardId}": {
+      "schema": { "$ref": "#/entities/Card" },
+      "description": "Greeting cards indexed by unguessable 12-char public cardId."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Super admin fallback role markers."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated sender profile records."
+    }
+  }
+}

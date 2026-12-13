@@ -1,0 +1,207 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCardId(id) {
+      return id is string && id.size() >= 10 && id.size() <= 12 &&
+        id.matches('^[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        (request.auth.token.email == 'agasekeforcreators@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidFlags(flags) {
+      return flags is map &&
+        flags.keys().hasAll(['reported', 'hidden']) &&
+        flags.keys().hasOnly(['reported', 'hidden']) &&
+        flags.reported is bool &&
+        flags.hidden is bool;
+    }
+
+    function isValidCard(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'ownerName', 'templateId', 'occasion',
+          'toName', 'fromName', 'message', 'locale', 'status',
+          'sentVia', 'sentAt', 'createdAt', 'updatedAt',
+          'viewCount', 'firstViewedAt', 'lastViewedAt', 'flags'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'ownerName', 'ownerEmail', 'templateId', 'occasion',
+          'toName', 'fromName', 'message', 'customTitle', 'customParticles', 'customPaletteKey',
+          'locale', 'status', 'sentVia', 'sentAt', 'createdAt', 'updatedAt',
+          'viewCount', 'firstViewedAt', 'lastViewedAt', 'flags'
+        ]) &&
+        isValidCardId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+        (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+        data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 40 &&
+        data.templateId.matches('^[a-z0-9\\-]+$') &&
+        data.occasion in ['wishes', 'friend', 'love', 'thanks', 'family', 'team', 'peace'] &&
+        data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 60 &&
+        data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 60 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
+        (!('customTitle' in data) || data.customTitle == null || (data.customTitle is string && data.customTitle.size() <= 60)) &&
+        (!('customParticles' in data) || data.customParticles == null || data.customParticles in ['confetti', 'snow', 'gold-sparkles', 'fireworks', 'sun-motes', 'rising-stars', 'petals']) &&
+        (!('customPaletteKey' in data) || data.customPaletteKey == null || (data.customPaletteKey is string && data.customPaletteKey.size() <= 32)) &&
+        data.locale in ['en', 'rw', 'fr'] &&
+        data.status in ['ready', 'deleted'] &&
+        (data.sentVia == null || data.sentVia in ['whatsapp', 'email', 'copied']) &&
+        (data.sentAt == null || data.sentAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.viewCount is number && data.viewCount >= 0 &&
+        (data.firstViewedAt == null || data.firstViewedAt is timestamp) &&
+        (data.lastViewedAt == null || data.lastViewedAt is timestamp) &&
+        isValidFlags(data.flags);
+    }
+
+    function isOwnerEditTextUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'templateId', 'occasion', 'toName', 'fromName', 'message',
+        'customTitle', 'customParticles', 'customPaletteKey', 'locale', 'updatedAt'
+      ]);
+    }
+
+    function isOwnerRecordSendUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'sentVia', 'sentAt', 'updatedAt'
+      ]) &&
+      incoming().sentVia in ['whatsapp', 'email', 'copied'] &&
+      incoming().sentAt == request.time;
+    }
+
+    function isOwnerSoftDeleteUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'status', 'updatedAt'
+      ]) &&
+      incoming().status == 'deleted';
+    }
+
+    function isAdminModerationUpdate() {
+      return isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+        'flags', 'status', 'updatedAt'
+      ]);
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'cardsCreated', 'createdAt', 'lastActiveAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'cardsCreated', 'createdAt', 'lastActiveAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.cardsCreated is number && data.cardsCreated >= 0 &&
+        data.createdAt is timestamp &&
+        data.lastActiveAt is timestamp;
+    }
+
+    match /cards/{cardId} {
+      // Single-doc public read allowed only by exact unguessable cardId when ready & not hidden
+      allow get: if isValidCardId(cardId) && (
+        (existing().status == 'ready' && existing().flags.hidden == false) ||
+        (isVerified() && (existing().ownerUid == request.auth.uid || isAdmin()))
+      );
+
+      // List queries strictly enforced against ownerUid or verified admin (never open list)
+      allow list: if isVerified() && (
+        existing().ownerUid == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isVerified() &&
+        isValidCardId(cardId) &&
+        isValidCard(incoming()) &&
+        incoming().id == cardId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'ready' &&
+        incoming().sentVia == null &&
+        incoming().sentAt == null &&
+        incoming().viewCount == 0 &&
+        incoming().firstViewedAt == null &&
+        incoming().lastViewedAt == null &&
+        incoming().flags.reported == false &&
+        incoming().flags.hidden == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidCardId(cardId) &&
+        isValidCard(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().viewCount == existing().viewCount &&
+        incoming().firstViewedAt == existing().firstViewedAt &&
+        incoming().lastViewedAt == existing().lastViewedAt &&
+        (
+          isAdminModerationUpdate() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            existing().status == 'ready' &&
+            (isOwnerEditTextUpdate() || isOwnerRecordSendUpdate() || isOwnerSoftDeleteUpdate())
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /users/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().lastActiveAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().lastActiveAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'cardsCreated', 'lastActiveAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,300 @@
+Agent prompt: build "Agaseke Festive Wishes" (wishes.agaseke.me)
+
+You are a senior full-stack engineer and product designer. Build a new, standalone web app called Agaseke Festive Wishes, hosted at wishes.agaseke.me. It lets anyone create beautiful festive greeting cards, get a unique link for each card, and send that link by WhatsApp or email. The person who receives the link sees the card as a real 3D card that opens like an envelope.
+
+Read this whole document before writing code. Where something is not specified, choose the simplest option that keeps the app fast, safe and mobile first, and write your decision into DECISIONS.md.
+
+Naming: The product is called Agaseke Festive Wishes for the 2026 season and lives at wishes.agaseke.me. Keep the word "Festive" in one place only (the app name string in config and the home page headline) so it can later be renamed to Agaseke Wishes for other occasions (birthdays, Mother's Day, weddings) without touching routes, ids or links. Never put "festive" in URLs, database fields or code identifiers.
+
+1. Context
+Company: Agaseke for Creators, Kigali, Rwanda. Main product: agaseke.me, where fans pay creators through MTN MoMo, Airtel Money and cards.
+Why this app exists: It is a seasonal, free, shareable product for the end-of-year period. Every card page is also an introduction to Agaseke. It is not a creator product.
+Brand: Agaseke red #FF0000, ink #0F0F10, cream #FFF6EC, yellow #FFD400. Logo is the red rounded square with a white "a" and the word AGASEKE. Festive accents (deep green, gold, burgundy, navy) are allowed inside card templates only. The app shell uses Agaseke brand colours.
+Users: Mostly people on mid-range Android phones with mobile data, in Rwanda and the diaspora. Many will open the link inside WhatsApp's in-app browser. Assume slow connections, small screens and low memory.
+Languages: English first. Prepare the UI for Kinyarwanda and French through an i18n layer (next-intl or equivalent). Ship English fully, and add Kinyarwanda greeting titles on the relevant templates. Do not machine-translate long UI text into Kinyarwanda without marking it for review.
+2. Scope
+In scope
+Guest-first card creation with no login needed to design and preview.
+Google login (Firebase Auth) required to get the link, send, save permanently, and see read status.
+Template library (section 6) with ready-made designs and ready-made text.
+Editable text, with a "suggest another message" button that cycles the template's messages.
+Unique, unguessable public link per card.
+Sending via WhatsApp (wa.me link) and email (mailto: link), with the link ready in the message.
+Public card page: a real 3D envelope and card, festive animation, matching fonts.
+"My cards" for logged-in users, with read status.
+Super admin dashboard: all cards, their links, and metrics.
+Mobile first, fast, accessible.
+Explicitly out of scope (do not build)
+Any payments or money inside cards. No wallets, no MoMo, no gift amounts. Leave no half-built hooks except a clearly named future feature flag FEATURE_CARD_GIFTS=false that is not wired to anything.
+Recipient accounts. Recipients never need to log in.
+Chat, comments, or replies. (A simple "Send a thank-you back" button that opens the app is fine, see 8.4.)
+3. Tech stack and architecture
+Framework: Next.js (App Router) with TypeScript, deployed as its own app and mapped to wishes.agaseke.me. If the main Agaseke repo is a monorepo, add it as apps/wishes. Otherwise create a new repo agaseke-wishes.
+Styling: Tailwind CSS, with design tokens in CSS variables. Support light and dark mode for the app shell. The card page uses its own fixed festive look.
+Backend: Use the same Firebase project as agaseke.me so a Google login is the same Agaseke identity. Use Firestore, Firebase Auth (Google provider only), Firebase App Check, and Cloud Functions or Next.js route handlers for all writes that need trust (see 5.3).
+Auth across subdomains: Use Firebase Auth with wishes.agaseke.me added to authorized domains. Do not share cookies with the main app. Session persistence in the browser is enough.
+3D and animation: Use CSS 3D transforms (perspective, transform-style: preserve-3d) plus small Canvas or CSS particle effects. Do not use Three.js or any large 3D library. Total JavaScript on the public card page must stay under 120 KB gzipped.
+Fonts: Self-host with next/font and subset to Latin. Use at most 4 families (see 7.2).
+Images and art: All template art is inline SVG or CSS, no raster photos. This keeps pages tiny and sharp on any screen.
+Open Graph images: Generate per-card preview images server-side with next/og (see 8.5).
+Analytics: Firebase Analytics or a privacy-friendly equivalent, plus our own views collection for per-card read tracking (see 5.1).
+
+Keep the code structured: app/ routes, components/, lib/ (firebase, ids, share links), templates/ (data and art), server/ (admin and API logic), tests/.
+
+4. Core user journeys
+4.1 Guest creates a card (no login)
+Land on the home page. Primary button: Make a card.
+Pick an occasion type: Friend, Love, Say thank you, Family, Team. (Plus "All".)
+Pick a template. Each template shows a live mini preview.
+The editor opens with the template's default message already filled in. Fields: To (name), From (name), Message. A Another message button cycles through the template's ready-made messages. The user can type their own.
+The card preview updates live as they type.
+A guest can use Preview as recipient, which plays the full 3D envelope experience locally.
+The guest's draft is stored in the browser (IndexedDB or localStorage) so a refresh or an accidental close does not lose it. Multiple drafts are allowed on the device.
+4.2 The login gate
+
+These actions require Google login. When a guest taps any of them, open a friendly bottom sheet (not a full page), explain in one sentence why ("Sign in so we can save your card and show you when it is opened"), and offer Continue with Google:
+
+Get link / Send (generate the unique link, WhatsApp, email)
+Save card permanently (cards in "My cards")
+See if it was opened (read status)
+
+After login, the guest's local draft is claimed: it is written to Firestore under the user's account and the user returns to exactly the step they were on, with no retyping. If login is cancelled, nothing is lost.
+
+4.3 Logged-in user creates and sends
+Same editor. Tap Get my link.
+Server creates the card document and a unique public id (section 5.2). The card is now locked as "ready", but the sender can still edit it until the first time it is sent (see rule below).
+Send screen: ask "How do you want to send it?" with two big buttons: WhatsApp and Email.
+WhatsApp opens https://wa.me/?text=<encoded message with link>. The message is a short warm line plus the link, for example: Hi {to}, I made you a card. Open it here: {link}.
+Email opens mailto:?subject=<encoded>&body=<encoded> with the same text. Add an optional recipient email field that fills the mailto: address.
+Also show Copy link.
+Record the chosen channel on the card (sentVia, sentAt). Because we cannot confirm the user actually pressed send in WhatsApp or their mail app, label this as "Sent via WhatsApp (opened)" in the UI and never claim delivery.
+Rule: after the first send action, text edits are allowed but show a notice "Anyone who already opened this card will see the new text". Keep updatedAt.
+A user can create unlimited cards. Apply the abuse limits in section 9.
+4.4 Recipient opens the link
+
+Public page, no login, section 8. Tracking is recorded server-side (section 5.1).
+
+4.5 Sender checks status
+
+"My cards" lists each card with: template, "To" name, created date, channel, Opened or Not opened yet, number of opens, first and last opened time. Tap a card to resend, copy link, edit text, preview, or delete.
+
+5. Data model (Firestore)
+5.1 Collections
+
+cards/{cardId} where cardId is the public id.
+
+{
+  id: string,                 // public id, same as doc id
+  ownerUid: string,
+  ownerName: string,          // display name at creation
+  templateId: string,
+  occasion: "friend" | "love" | "thanks" | "family" | "team" | "peace",
+  toName: string (1-60),
+  fromName: string (1-60),
+  message: string (1-600),
+  locale: "en" | "rw" | "fr",
+  status: "ready" | "deleted",
+  sentVia: "whatsapp" | "email" | "copied" | null,
+  sentAt: timestamp | null,
+  createdAt: timestamp,
+  updatedAt: timestamp,
+  viewCount: number,          // maintained by server
+  firstViewedAt: timestamp | null,
+  lastViewedAt: timestamp | null,
+  flags: { reported: boolean, hidden: boolean }
+}
+
+cardViews/{autoId}: cardId, viewedAt, country (from request headers, coarse only), device ("mobile" | "desktop"), source ("whatsapp" | "other" from referrer or user agent), isOwner: boolean. Do not store IP addresses, names or any recipient personal data.
+
+drafts are never stored in Firestore for guests. They stay in the browser until claimed.
+
+admins/{uid}: marker docs for super admins. Prefer Firebase custom claims (role: "superadmin") set by a one-off script, and treat admins only as a fallback.
+
+metricsDaily/{yyyy-mm-dd}: counters (cardsCreated, cardsSent, cardViews, newUsers, per-template counts) updated by a Cloud Function or incremental writes, so the admin dashboard does not scan every card.
+
+5.2 Public id
+10 to 12 characters, URL safe, generated with a cryptographically secure random source (for example nanoid with a 32-character alphabet, no look-alike characters such as 0/O/1/l).
+Public URL: https://wishes.agaseke.me/c/{cardId}.
+Never use sequential ids. Never put names or text in the URL.
+Public pages send X-Robots-Tag: noindex, nofollow and <meta name="robots" content="noindex">.
+5.3 Security rules and trusted writes
+Clients may read their own cards. Clients may not write viewCount, firstViewedAt, lastViewedAt, status, flags or ownerUid.
+Card creation and updates go through a server route (route handler or callable function) that: verifies the Firebase ID token, validates and sanitises input, enforces rate limits, and writes the document.
+The public card page fetches the card through a server component or API route using the Admin SDK. Firestore rules deny direct public reads of cards, so ids cannot be enumerated from the client.
+View tracking runs on the server when the public page renders (details in 8.6).
+Write Firestore security rules and unit tests with the Firebase emulator that prove the above. Do not ship without them.
+Sanitise all text. Render user text as plain text only. Never use dangerouslySetInnerHTML with user content. Strip control characters and cap lengths on the server.
+6. Templates
+
+Each template is a data object plus an inline SVG art component. Structure:
+
+ts
+type Template = {
+  id: string; occasion: Occasion; name: string;
+  frontTitle: string;           // big script text on the cover, e.g. "Merry Christmas"
+  frontSub?: string;            // small line on the cover
+  palette: { bg1: string; bg2: string; ink: string; accent: string; paper: string };
+  art: "tree" | "star" | "hearts" | "gift" | "fireworks" | "snow" | "sun" | "leaf" | "ornament" | ...;
+  titleFont: "script" | "display";
+  messages: string[];           // 3 to 5 ready-made messages, each under 300 characters
+  locale: "en" | "rw" | "fr";
+  season: "christmas" | "newyear" | "yearend" | "anytime";
+}
+
+Ship at least these 12 templates (more are welcome, but quality over quantity). Write 3 to 5 warm, short, natural messages for each. No clichés that sound machine-made, no emojis in default messages (users may add their own).
+
+#	id	Occasion	Cover title	Look and art
+1	xmas-friend	Friend	Merry Christmas	Deep green and red, decorated tree
+2	xmas-family	Family	Noheli nziza	Burgundy and gold, large star over a house
+3	xmas-love	Love	Merry Christmas, my love	Rose and wine, hanging ornament with hearts
+4	thanks-year	Thank you	Thank you for 2026	Navy and gold, gift box and stars. For anyone who helped this year
+5	ny-friend	Friend	Happy New Year	Midnight blue, gold fireworks
+6	ny-love	Love	Into 2027, with you	Plum and pink, fireworks and hearts
+7	umwaka	Family	Umwaka mushya muhire	Warm sunrise orange, sun over Rwandan hills
+8	thanks-mentor	Thank you	Murakoze	Teal and cream, lamp or open book. For mentors, teachers, helpers
+9	team-season	Team	Season's greetings	Slate and ice blue, snowflakes. For colleagues and clients
+10	home-missed	Family or Friend	Thinking of home	Dusk purple, hills and a moon. For people far away
+11	fresh-start	Peace	Let us begin again	Soft green, olive branch. For making up with someone
+12	blessed	Family	Blessed Christmas	Night blue and gold, candle and star. Faith-friendly, gentle wording
+
+Additional templates to add if time allows: Boxing Day get-together invite, "Congratulations on your wedding" (December is wedding season), "Welcome home for the holidays", "Thank you to our customers" (small business), "Happy holidays from our family" (family group card), "Get well soon" (anytime).
+
+Template quality bar: the cover must look good as a thumbnail at 120 px wide and at full size. Test every template in light conditions on a real phone.
+
+7. Design requirements
+7.1 App shell (home, editor, my cards)
+Mobile first. Design at 360 px wide first. Tablet and desktop are progressive enhancements that centre the content in a max-width column (about 480 px for the editor, wider for the admin dashboard).
+Bottom navigation on mobile: Home, Make a card, My cards. Large tap targets (at least 44 px). Thumb-reachable primary buttons.
+The editor is a single scrolling page: template picker (horizontal scroll with snap), live preview, form, primary button. The primary button sticks to the bottom of the screen on mobile.
+Plain, friendly language. No jargon. Examples: "Get my link", "Send on WhatsApp", "Not opened yet".
+Empty states, loading skeletons and error messages that say what to do next.
+Dark mode for the shell. Respect prefers-color-scheme.
+Add a small, quiet footer on every page: "A gift from Agaseke. Creators in Rwanda get paid by their fans at agaseke.me."
+7.2 Typography
+Script display font for cover titles and names (for example Great Vibes).
+Serif for message text (for example Playfair Display, regular and italic).
+Inter for UI text and Space Grotesk for app headings.
+Message text minimum 18 px on the card. Keep contrast at least 4.5:1.
+7.3 Motion and accessibility
+Honour prefers-reduced-motion: replace the 3D opening with a simple fade and show the message immediately.
+Every interactive element is a real <button> or <a>. Visible focus states. Screen readers get the full card text as normal text (not inside canvas). Provide aria-live announcements for "Card opened".
+Do not rely on colour alone to show state.
+8. The public card page (/c/[cardId])
+
+This is the heart of the product. It must feel like holding a real card.
+
+8.1 Experience sequence
+Entry: Full-screen festive background in the template's palette. Soft falling snow, confetti or sparkles depending on the template (CSS or a tiny canvas, capped particle count, paused when the tab is hidden).
+Sealed envelope floats gently in the centre, with a handwritten line on it: "For {toName}". A pulsing hint: "Tap to open".
+Tap: the flap rotates open in 3D (rotateX), the card slides up out of the envelope, the envelope drops away, and the card scales to fill the screen width (max 360 px wide, 3:4 ratio).
+Cover: the front of the card shows the art and cover title. A second hint: "Tap the card".
+Tap the card: the cover swings open on its left hinge (rotateY about -160 degrees), revealing the inside. The whole card shifts and scales slightly so it stays centred on narrow screens.
+Message reveal: "Dear {toName}," appears in the script font, then the message fades in word by word, then "{fromName}" signs off. Total reveal under 4 seconds. Users can tap to skip.
+After the reveal: show two soft buttons. Make your own card (links to the festive home page). Say thank you (opens a prefilled new thank-you card to the sender's name if known; see 8.4). Below, a small line: "Agaseke helps creators in Rwanda get paid by their fans. Learn more at agaseke.me."
+8.2 3D interaction details
+Add gentle tilt: on pointer move (desktop) or deviceorientation (mobile, only if permission is available without a prompt, otherwise skip) rotate the card a few degrees. Provide a drag-to-rotate fallback on touch.
+Use will-change: transform sparingly and only during animations. Keep animations on transform and opacity only so they stay on the GPU and run at 60 fps on mid-range Android.
+Provide a soft paper shadow that moves with the tilt.
+Sound is off by default. An optional small, tasteful chime may play only after a tap on an explicit sound button. Do not autoplay audio.
+8.3 Matching festive looks
+
+Each template defines its palette, art, particles and fonts. Examples: Christmas uses snow and warm glow, New Year uses gold sparkles and firework bursts, Umwaka mushya uses drifting sun-warm particles, Thank you uses slow rising stars.
+
+8.4 "Say thank you" reply
+
+A button on the recipient page that opens wishes.agaseke.me/new?template=thanks-year&to={fromName}. This is a normal guest flow. It must not expose the sender's account details. Only the first name the sender chose to write in "From" is used.
+
+8.5 Link previews (critical for WhatsApp)
+Each card page exposes Open Graph and Twitter tags.
+og:title: "A card for {toName}" (never include the message text).
+og:description: "{fromName} sent you a festive card. Tap to open it."
+og:image: a generated 1200x630 image showing the closed envelope or the template cover in the template's palette, with the text "For {toName}". Generate with next/og, cache on the CDN, keep under 300 KB.
+Never reveal the private message in previews.
+8.6 View tracking rules
+Count a view only on the server when the page is requested by a human browser. Ignore known link-preview and bot user agents (WhatsApp, facebookexternalhit, Slackbot, Twitterbot, Googlebot, and similar). WhatsApp fetches the link to build the preview, and that must not count as "opened".
+Count a meaningful "opened" event when the recipient actually opens the envelope: fire a tiny POST /api/cards/{id}/open from the client once per session (sessionStorage guard). Store openedAt and increment viewCount using a Firestore transaction or FieldValue.increment.
+Do not count the sender's own previews (isOwner true when a logged-in owner views, or when the preview flag is set in the editor).
+Rate-limit the open endpoint per card and per IP hash so counts cannot be spammed.
+8.7 Failure states
+Card not found, deleted or hidden: a friendly festive "This card has flown away" page with a Make your own button. Return 404 status.
+Slow network: show a lightweight skeleton envelope immediately, load the card data, then enable the tap.
+9. Abuse prevention and safety
+Firebase App Check (reCAPTCHA Enterprise or the equivalent) on the create and open endpoints.
+Per-user limits: 30 cards per day, 100 per week (configurable constants). Per-IP limits on guest actions and on the open endpoint.
+Content rules: the message and names are plain text with length caps. Run a basic blocklist check for slurs and obvious spam links. Block messages that contain URLs unless the user is verified, or strip them and tell the user.
+Report button on the public page ("Report this card"). A report sets flags.reported and shows the card in the admin queue. A super admin can hide it (flags.hidden = true), which returns the "flown away" page.
+Terms and privacy page (short, plain language). State what is stored, that recipients' personal data is not collected, and how to delete a card. Support deleting a card and deleting the account's cards.
+Never log message bodies in server logs or analytics events.
+10. Super admin dashboard (/admin)
+
+Access: only users with the superadmin custom claim. Verify on the server for every request. Everyone else gets 404.
+
+Purpose: metrics and oversight, not reading private messages.
+
+10.1 Overview
+Totals: cards created, cards with a link generated, cards sent (by channel), cards opened, open rate, total opens, unique senders, new users from Festive.
+Time range filter (today, 7 days, 30 days, season to date, custom).
+Charts: cards created per day, opens per day, template popularity (top 10), WhatsApp vs email split, occasion split.
+A "season countdown" card showing days to Christmas and New Year (nice for the team, small to build).
+10.2 All cards table
+
+Server-side paginated and searchable table with these columns: Created, Card id, Public link (with copy and open buttons), Template, Occasion, Sender (name and email), To name, Sent via, Opened (yes/no), Opens, First opened, Last opened, Reported, Hidden.
+
+Filters: template, occasion, channel, opened or not, date range, reported.
+Sort by any column. Export the current filtered view to CSV (without message text).
+Message text is hidden by default. An admin can open a "Reveal message" action only for reported or hidden cards. Every reveal writes an audit record (adminAudit: adminUid, cardId, action, reason, time). Show the audit log in the admin area.
+Row actions: open public link, hide or unhide, delete.
+10.3 Users
+
+A simple list of senders: name, email, cards created, cards opened, last active. Export to CSV. This helps decide which people to invite to Agaseke as creators later.
+
+10.4 Performance
+
+Read aggregated counters from metricsDaily for charts. Use indexed queries with limit and cursors for the table. Never load all cards into the browser.
+
+11. SEO, sharing and growth
+Home page is indexable with a clear title and description. Public card pages are not indexable.
+Home page content: a short hero, three steps (Pick, Write, Send), template gallery, a "Why Agaseke" strip, FAQ (Is it free? Do they need an account? Who can see my card?).
+The answer to "Is it free?" is: "Yes, making and sending cards is free." Do not mention payments.
+Add a tasteful link from the home page and card page to agaseke.me ("Are you a creator? Get paid by your fans").
+Add UTM parameters to outbound links to agaseke.me: utm_source=wishes&utm_medium=card&utm_campaign=2026-season.
+12. Performance budgets (enforce in CI)
+Home and editor: Largest Contentful Paint under 2.5 s on a simulated mid-range Android on 4G. Initial JS under 150 KB gzipped.
+Public card page: first paint under 1.5 s, JS under 120 KB gzipped, all art inline.
+No layout shift on the envelope reveal (reserve space).
+Lazy-load the editor's template previews below the fold. Use a service worker only if it is simple and safe, otherwise skip.
+Run Lighthouse in CI with thresholds: Performance 85, Accessibility 95, Best Practices 95.
+13. Testing
+Unit tests for: id generation, input validation and sanitisation, share-link builders (wa.me and mailto: encoding with names containing accents, apostrophes and Kinyarwanda characters), bot detection, rate limits.
+Firestore rules tests with the emulator (section 5.3).
+Component tests for the editor and the login-gate flow (guest draft survives login).
+End-to-end tests (Playwright) on a mobile viewport: guest creates card, hits gate, logs in (use the auth emulator), gets link, sees WhatsApp URL, opens public page in a second context, opens the envelope, owner sees "Opened".
+Visual check: screenshot every template cover and the opened card at 360x740.
+Accessibility test with axe on every route.
+14. Delivery plan (work in this order and commit in small steps)
+Project setup, tokens, fonts, layout shell, Firebase init, emulator config.
+Template data and SVG art for all 12 templates, template gallery, editor with live preview.
+Guest drafts in local storage, login gate sheet, Google sign-in, draft claiming.
+Server routes: create and update card, validation, rate limits, id generation. Security rules and tests.
+Send screen: WhatsApp, email, copy link; "My cards" list.
+Public card page with the 3D envelope and card, particles, reveal animation, reduced-motion fallback.
+OG image generation, open tracking, bot filtering.
+Admin dashboard: overview, cards table, users, audit log, CSV export.
+Abuse controls, report flow, terms and privacy pages.
+Performance pass, accessibility pass, Lighthouse CI, final QA on real devices.
+15. Acceptance criteria
+A guest on a phone can pick a template, edit the text and preview the full 3D experience in under 60 seconds without logging in.
+Tapping Get link, Send, Save or See opened as a guest opens the Google login sheet, and after login the draft is intact.
+A logged-in user gets a unique link and can open WhatsApp or the email app with the message and link already filled in.
+The recipient needs no account. The envelope and card open smoothly at 60 fps on a mid-range Android phone.
+WhatsApp link previews show the card image and "A card for {name}", and never show the message.
+WhatsApp's link-preview fetch does not count as an open.
+The sender sees "Opened" with a time after the recipient opens the envelope.
+A super admin sees every card with its link and the metrics in section 10. A normal user cannot reach /admin, not even by guessing the URL.
+There is no payment or money feature anywhere in the app.
+All budgets in section 12 pass.
+16. Deliverables
+Source code, a README with setup and deploy steps (including the wishes.agaseke.me DNS and Firebase authorized-domain steps), .env.example, Firestore rules and indexes, the script that grants the superadmin claim, and DECISIONS.md.
+A short list of anything you could not finish or assumed.
+
+Start with a one-page plan that restates the architecture and lists the files you will create. Then build step by step. Ask before changing anything in the main agaseke.me codebase.

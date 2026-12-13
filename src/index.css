@@ -1,0 +1,145 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-agaseke-red: #D91E2A;
+  --color-agaseke-red-hover: #B81420;
+  --color-ink: #0F0F10;
+  --color-cream: #FFF6EC;
+  --color-cream-surface: #FFFBF6;
+  --color-yellow: #FFD400;
+
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Playfair Display', Georgia, serif;
+  --font-script: 'Great Vibes', 'Playfair Display', cursive;
+}
+
+@layer base {
+  :root {
+    --surface-bg: #FFF6EC;
+    --surface-card: #FFFFFF;
+    --surface-border: rgba(15, 15, 16, 0.1);
+    --text-primary: #0F0F10;
+    --text-muted: #52525B;
+  }
+
+  .dark {
+    --surface-bg: #0F0F10;
+    --surface-card: #18181B;
+    --surface-border: rgba(255, 246, 236, 0.12);
+    --text-primary: #FFF6EC;
+    --text-muted: #A1A1AA;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--surface-bg);
+    color: var(--text-primary);
+    overflow-x: hidden;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Festive seasonal button treatments */
+.btn-festive {
+  background: linear-gradient(135deg, #D91E2A 0%, #B31222 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 212, 0, 0.38);
+  box-shadow: 0 4px 14px rgba(179, 18, 34, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease, filter 150ms ease;
+}
+
+.btn-festive:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: 0 6px 18px rgba(179, 18, 34, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.btn-festive:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.btn-festive-outline {
+  border: 1px solid rgba(179, 18, 34, 0.26);
+  background: rgba(255, 255, 255, 0.72);
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.dark .btn-festive-outline {
+  border-color: rgba(255, 212, 0, 0.24);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.btn-festive-outline:hover:not(:disabled) {
+  border-color: rgba(217, 30, 42, 0.5);
+  background: rgba(217, 30, 42, 0.06);
+}
+
+.dark .btn-festive-outline:hover:not(:disabled) {
+  border-color: rgba(255, 212, 0, 0.45);
+  background: rgba(255, 212, 0, 0.08);
+}
+
+/* 3D Envelope and Card Stage */
+.perspective-stage {
+  perspective: 1400px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 3.6s ease-in-out infinite;
+}
+
+@keyframes hintPulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+.animate-hint-pulse {
+  animation: hintPulse 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-hint-pulse {
+    animation: none !important;
+  }
+}
+
+/* Hide scrollbars cleanly for horizontal template picker */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
