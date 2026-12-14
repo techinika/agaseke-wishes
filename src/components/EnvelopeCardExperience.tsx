@@ -30,6 +30,7 @@ interface EnvelopeCardExperienceProps {
   onSayThankYou: (fromFirstName: string) => void;
   onReportClick?: () => void;
   onClosePreview?: () => void;
+  closeLabel?: string;
 }
 
 export function EnvelopeCardExperience({
@@ -46,6 +47,7 @@ export function EnvelopeCardExperience({
   onSayThankYou,
   onReportClick,
   onClosePreview,
+  closeLabel = 'Back to editor',
 }: EnvelopeCardExperienceProps) {
   const [reducedMotion, setReducedMotion] = useState(false);
   const [stage, setStage] = useState<ExperienceStage>('envelope');
@@ -307,7 +309,7 @@ export function EnvelopeCardExperience({
             onClick={onClosePreview}
             className="min-h-[44px] px-4 py-2 rounded-xl bg-black/30 hover:bg-black/45 text-white text-xs font-semibold backdrop-blur-xs border border-white/20 transition-colors"
           >
-            Back to editor
+            {closeLabel}
           </button>
         ) : (
           <span
