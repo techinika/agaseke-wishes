@@ -47,7 +47,9 @@ export function renderCardOgPng(params: {
     <g transform="translate(340, 125)">
       <rect x="0" y="0" width="520" height="330" rx="24" fill="${palette.envelope}" stroke="${palette.ink}" stroke-opacity="0.28" stroke-width="2.5" />
       <path d="M0,24 Q0,0 24,0 L496,0 Q520,0 520,24 L274,175 Q260,185 246,175 Z" fill="${palette.envelopeFlap}" />
-      <circle cx="260" cy="152" r="22" fill="${palette.accent}" />
+      <circle cx="260" cy="152" r="24" fill="${palette.accent}" />
+      <circle cx="260" cy="152" r="18" fill="none" stroke="${palette.envelopeFlap}" stroke-opacity="0.45" stroke-width="2" />
+      <path d="M260 140 L263 149 L272 152 L263 155 L260 164 L257 155 L248 152 L257 149 Z" fill="${palette.envelopeFlap}" fill-opacity="0.75" />
       <text x="260" y="255" text-anchor="middle" font-family="Georgia, serif" font-style="italic" font-size="44" fill="${palette.ink}">For ${safeTo}</text>
       <rect x="215" y="280" width="90" height="5" rx="2.5" fill="${palette.accent}" />
     </g>

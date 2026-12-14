@@ -180,8 +180,14 @@ export function PublicCardPage({ cardId, queryString, onNavigate }: PublicCardPa
         onEnvelopeOpen={handleEnvelopeOpen}
         onMakeOwn={() => onNavigate('/')}
         onSayThankYou={(fromFirstName) => {
+          const replyTemplate =
+            template.locale === 'rw'
+              ? 'thanks-mentor'
+              : template.season === 'anytime'
+              ? 'wishes-bloom'
+              : 'thanks-year';
           const qs = new URLSearchParams({
-            template: 'thanks-year',
+            template: replyTemplate,
             ...(fromFirstName ? { to: fromFirstName } : {}),
           });
           onNavigate(`/new?${qs.toString()}`);

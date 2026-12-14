@@ -172,5 +172,48 @@ describe('Bot detection & rate limits', () => {
       });
       expect(res.ok).toBe(true);
     }
+
+    const { getSeoForPath } = await import('../src/config/seo');
+    const bdaySeo = getSeoForPath('/new', '?template=bday-candles');
+    expect(bdaySeo.title).toContain('Golden Birthday');
+    const weddingSeo = getSeoForPath('/new', '?template=wedding-vows');
+    expect(weddingSeo.title).toContain('Forever Vows');
+  });
+
+  it('returns localized card inside greetings and renders valid OG PNGs for birthday and wedding cards', async () => {
+    const { getCardPhrases } = await import('../src/lib/i18n');
+    expect(getCardPhrases('en').greetingPrefix).toBe('Dear');
+    expect(getCardPhrases('rw').greetingPrefix).toBe('Mukundwa');
+    expect(getCardPhrases('fr').greetingPrefix).toBe('Cher(ère)');
+
+    const { renderCardOgPng } = await import('../server/ogImage');
+    const png = renderCardOgPng({
+      cardId: 'ABCDEFGH2345',
+      templateId: 'bday-candles',
+      toName: 'Aline',
+      fromName: 'Eric',
+    });
+    expect(png.subarray(0, 4).toString('hex')).toBe('89504e47');
+  });
+
+  it('includes valid PWA PNG icons and non-SPA rewrites for manifest & service worker', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const icons = [
+      'pwa-192x192.png',
+      'pwa-512x512.png',
+      'pwa-maskable-512x512.png',
+      'apple-touch-icon.png',
+    ];
+    for (const file of icons) {
+      const buf = fs.readFileSync(path.resolve(process.cwd(), 'public', file));
+      expect(buf.subarray(0, 4).toString('hex')).toBe('89504e47');
+      expect(buf.length).toBeGreaterThan(1000);
+    }
+
+    const vercelRaw = fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8');
+    expect(vercelRaw).toContain('manifest');
+    expect(vercelRaw).toContain('sw');
+    expect(vercelRaw).toContain('pwa-');
   });
 });

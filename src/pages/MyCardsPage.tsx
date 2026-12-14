@@ -1,7 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Copy, ExternalLink, MailOpen, PenLine, RefreshCw, Send, Trash2, Wand2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Clock,
+  Copy,
+  CopyPlus,
+  ExternalLink,
+  MailOpen,
+  PenLine,
+  RefreshCw,
+  Search,
+  Send,
+  Trash2,
+  Wand2,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { fetchMyCards, softDeleteCard, subscribeMyCards } from '../lib/cardsApi';
+import { createNewDraft, saveDraft } from '../lib/drafts';
 import { copyTextToClipboard, getPublicCardUrl } from '../lib/share';
 import { getTemplateById, resolvePalette } from '../templates/data';
 import { CardCover } from '../components/CardCover';
@@ -34,6 +48,8 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
   const [activeSendCard, setActiveSendCard] = useState<CardRecord | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [openFilter, setOpenFilter] = useState<'all' | 'opened' | 'unopened'>('all');
 
   const load = useCallback(async () => {
     if (!user) {
@@ -93,6 +109,36 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
       setError('Could not delete this card right now.');
     }
   };
+
+  const handleDuplicate = (card: CardRecord) => {
+    const fresh = createNewDraft(card.templateId);
+    saveDraft({
+      ...fresh,
+      fromName: card.fromName,
+      message: card.message,
+      customTitle: card.customTitle,
+      customParticles: card.customParticles,
+      customPaletteKey: card.customPaletteKey,
+      locale: card.locale,
+      updatedAt: Date.now(),
+    });
+    onNavigate('/new');
+  };
+
+  const filteredCards = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return cards.filter((c) => {
+      if (openFilter === 'opened' && c.viewCount === 0) return false;
+      if (openFilter === 'unopened' && c.viewCount > 0) return false;
+      if (!q) return true;
+      const tplName = getTemplateById(c.templateId).name.toLowerCase();
+      return (
+        c.toName.toLowerCase().includes(q) ||
+        c.occasion.toLowerCase().includes(q) ||
+        tplName.includes(q)
+      );
+    });
+  }, [cards, searchQuery, openFilter]);
 
   if (!authReady || loading) {
     return (
@@ -189,8 +235,63 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
           </button>
         </div>
       ) : (
-        <div className="mt-6 space-y-4">
-          {cards.map((card) => {
+        <>
+          {cards.length >= 3 && (
+            <div className="mt-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search by recipient, design, or occasion..."
+                  aria-label="Search my cards"
+                  className="w-full min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-black/10 dark:border-white/15 bg-white dark:bg-zinc-900 text-sm focus:outline-2 focus:outline-agaseke-red"
+                />
+              </div>
+
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/10 self-start sm:self-auto">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'opened', label: 'Opened' },
+                    { id: 'unopened', label: 'Unopened' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setOpenFilter(tab.id)}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      openFilter === tab.id
+                        ? 'bg-white dark:bg-zinc-800 text-ink dark:text-cream shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-ink dark:hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {filteredCards.length === 0 ? (
+            <div className="mt-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 p-8 text-center">
+              <p className="text-sm font-semibold">No cards match your filter</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setOpenFilter('all');
+                }}
+                className="mt-3 min-h-[40px] px-4 py-1.5 rounded-xl btn-festive-outline text-xs font-semibold"
+              >
+                Clear filter
+              </button>
+            </div>
+          ) : (
+            <div className="mt-5 space-y-4">
+              {filteredCards.map((card) => {
             const tpl = getTemplateById(card.templateId);
             const palette = resolvePalette(tpl, card.customPaletteKey);
             const isOpened = card.viewCount > 0;
@@ -280,6 +381,15 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
                       <span>Edit card</span>
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicate(card)}
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl btn-festive-outline text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <CopyPlus className="w-3.5 h-3.5" />
+                      <span>Duplicate</span>
+                    </button>
+
                     <a
                       href={`/c/${encodeURIComponent(card.id)}?preview=1`}
                       target="_blank"
@@ -322,7 +432,9 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
               </div>
             );
           })}
-        </div>
+            </div>
+          )}
+        </>
       )}
 
       {activeSendCard && (

@@ -16,7 +16,7 @@ export const PUBLIC_INDEXABLE_ROUTES: RouteSeoMeta[] = [
   {
     title: 'Agaseke Wishes — Send Free 3D Greeting Cards',
     description:
-      'Pick a card, customize the title, colors, and confetti, and send a private 3D envelope link to friends, family, and loved ones.',
+      'Send free 3D greeting cards for birthdays, weddings, family love, holidays, and everyday wishes. Customize the title, colors, and confetti, then share a private envelope link.',
     robots: 'index, follow',
     canonicalPath: '/',
     breadcrumbName: 'Home',
@@ -24,7 +24,7 @@ export const PUBLIC_INDEXABLE_ROUTES: RouteSeoMeta[] = [
   {
     title: 'Create a 3D Greeting Card — Agaseke Wishes',
     description:
-      'Choose a festive design in English or Kinyarwanda, customize the cover title, colors, and confetti, and share a private 3D card link.',
+      'Choose a birthday, wedding, love, family, or festive design in English or Kinyarwanda, customize the cover title, colors, and confetti, and share a private 3D card link.',
     robots: 'index, follow',
     canonicalPath: '/new',
     breadcrumbName: 'Make a card',

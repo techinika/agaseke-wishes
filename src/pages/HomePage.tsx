@@ -39,7 +39,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
           <div className="lg:col-span-7">
             <p className="text-xs sm:text-sm font-semibold tracking-wide text-agaseke-red">
-              Agaseke · 2026 Season
+              Agaseke · Kigali, Rwanda
             </p>
             <h1
               className="mt-2.5 text-4xl sm:text-5xl lg:text-[3.5rem] font-bold tracking-tight leading-[1.08] text-ink dark:text-cream"
@@ -48,7 +48,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
               {APP_CONFIG.appName}
             </h1>
             <p className="mt-3 text-base sm:text-lg text-zinc-700 dark:text-zinc-300 max-w-lg leading-relaxed">
-              Pick a card, customize the title, colors, and confetti, and send a private 3D envelope link to your friends, family and loved ones.
+              Send free 3D greeting cards for birthdays, weddings, family love, holidays, and everyday wishes. Customize the title, colors, and confetti, then share a private envelope link.
             </p>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -76,19 +76,19 @@ export function HomePage({ onNavigate }: HomePageProps) {
             <div className="relative w-full max-w-[320px] h-[330px]">
               <button
                 type="button"
-                onClick={() => onNavigate('/new?template=wishes-golden')}
+                onClick={() => onNavigate('/new?template=bday-candles')}
                 className="absolute right-0 top-6 w-48 aspect-[3/4] rounded-2xl overflow-hidden shadow-xl border border-white/25 rotate-6 hover:rotate-3 transition-transform focus-visible:outline-2 focus-visible:outline-agaseke-red"
-                aria-label="Design Golden Laurel Best Wishes card"
+                aria-label="Design Golden Birthday card"
               >
-                <CardCover template={getTemplateById('wishes-golden')} toName="Family" className="w-full h-full" />
+                <CardCover template={getTemplateById('bday-candles')} toName="Family" className="w-full h-full" />
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('/new?template=xmas-friend')}
+                onClick={() => onNavigate('/new?template=love-forever')}
                 className="absolute left-0 top-0 w-52 aspect-[3/4] rounded-2xl overflow-hidden shadow-2xl border border-white/30 -rotate-3 hover:rotate-0 transition-transform focus-visible:outline-2 focus-visible:outline-agaseke-red"
-                aria-label="Design Merry Christmas card"
+                aria-label="Design Deeply Yours I love you card"
               >
-                <CardCover template={getTemplateById('xmas-friend')} toName="Aline" className="w-full h-full" />
+                <CardCover template={getTemplateById('love-forever')} toName="Aline" className="w-full h-full" />
               </button>
             </div>
           </div>
@@ -122,30 +122,37 @@ export function HomePage({ onNavigate }: HomePageProps) {
       {/* Template Gallery */}
       <section id="templates" className="py-12 sm:py-16">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">Card templates</h2>
+            <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 tabular-nums">
+              {filteredTemplates.length} {filteredTemplates.length === 1 ? 'design' : 'designs'}
+            </p>
+          </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1" role="tablist" aria-label="Filter templates by occasion">
-              {OCCASION_FILTERS.map((item) => {
-                const active = occasion === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setOccasion(item.id)}
-                    className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                      active
-                        ? 'btn-festive'
-                        : 'bg-white dark:bg-zinc-900 border border-black/10 dark:border-white/10 text-zinc-700 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
+          <div
+            className="mt-4 flex items-center gap-1.5 overflow-x-auto sm:flex-wrap no-scrollbar pb-1"
+            role="tablist"
+            aria-label="Filter templates by occasion"
+          >
+            {OCCASION_FILTERS.map((item) => {
+              const active = occasion === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setOccasion(item.id)}
+                  className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'btn-festive'
+                      : 'bg-white dark:bg-zinc-900 border border-black/10 dark:border-white/10 text-zinc-700 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
           </div>
 
           <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">

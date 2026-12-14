@@ -23,6 +23,26 @@ export function CardBack({
   className = '',
 }: CardBackProps) {
   const palette = paletteOverride || template.palette;
+  const currentYear = new Date().getFullYear();
+
+  const keepsakeHeading =
+    template.occasion === 'birthday'
+      ? template.locale === 'rw'
+        ? 'Isabukuru Nziza'
+        : 'Celebrate Today'
+      : template.occasion === 'wedding'
+      ? 'Forever & Always'
+      : template.occasion === 'love'
+      ? 'With All My Love'
+      : template.occasion === 'thanks'
+      ? template.locale === 'rw'
+        ? 'Murakoze Cyane'
+        : 'With Gratitude'
+      : template.occasion === 'peace'
+      ? 'Peace & Light'
+      : template.occasion === 'family'
+      ? 'Family & Love'
+      : 'Warm Wishes';
 
   return (
     <div
@@ -57,7 +77,7 @@ export function CardBack({
           <span />
         )}
         {!compact && (
-          <span className="text-[11px] tracking-widest uppercase opacity-65">2026</span>
+          <span className="text-[11px] tracking-widest uppercase opacity-65 tabular-nums">{currentYear}</span>
         )}
       </div>
 
@@ -71,7 +91,7 @@ export function CardBack({
           className={compact ? 'mt-2 text-sm leading-tight' : 'mt-3 text-3xl leading-tight'}
           style={{ fontFamily: 'var(--font-script)', color: palette.accent }}
         >
-          Warm Wishes
+          {keepsakeHeading}
         </p>
 
         {!compact && (toName || fromName) && (

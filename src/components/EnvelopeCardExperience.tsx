@@ -9,6 +9,7 @@ import {
   stopFestiveMusic,
 } from '../lib/festiveAudio';
 import { resolvePalette, resolveParticles } from '../templates/data';
+import { getCardPhrases } from '../lib/i18n';
 import { CardBack } from './CardBack';
 import { CardCover } from './CardCover';
 import { ParticleCanvas } from './ParticleCanvas';
@@ -67,6 +68,7 @@ export function EnvelopeCardExperience({
     [template, customParticles]
   );
   const displayTitle = (customTitle && customTitle.trim()) || template.frontTitle;
+  const phrases = useMemo(() => getCardPhrases(template.locale), [template.locale]);
 
   const words = useMemo(() => {
     return message.trim().split(/(\s+)/).filter(Boolean);
@@ -158,6 +160,54 @@ export function EnvelopeCardExperience({
     setStage('inside');
     setLiveAnnouncement('Card opened');
   };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+
+      if (e.key === 'ArrowRight') {
+        if (stage === 'envelope') {
+          e.preventDefault();
+          handleOpenEnvelope();
+        } else if (stage === 'cover') {
+          e.preventDefault();
+          handleOpenCover();
+        } else if (stage === 'inside') {
+          e.preventDefault();
+          if (revealedWordCount < words.length && !skipReveal && !reducedMotion) {
+            setSkipReveal(true);
+          } else {
+            if (soundEnabled) playPageTurnChime();
+            setStage('back');
+            setLiveAnnouncement('Back page of card');
+          }
+        }
+      } else if (e.key === 'ArrowLeft') {
+        if (stage === 'back') {
+          e.preventDefault();
+          if (soundEnabled) playPageTurnChime();
+          setStage('inside');
+          setLiveAnnouncement('Inside card message');
+        } else if (stage === 'inside') {
+          e.preventDefault();
+          setSkipReveal(true);
+          if (soundEnabled) playPageTurnChime();
+          setStage('cover');
+          setLiveAnnouncement('Returned to card cover');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const updatePointerEffects = (clientX: number, clientY: number) => {
     if (reducedMotion) return;
@@ -362,7 +412,9 @@ export function EnvelopeCardExperience({
                     d="M0,12 Q0,0 12,0 L308,0 Q320,0 320,12 L168,125 Q160,132 152,125 Z"
                     fill={palette.envelopeFlap}
                   />
-                  <circle cx="160" cy="108" r="14" fill={palette.accent} />
+                  <circle cx="160" cy="108" r="15" fill={palette.accent} />
+                  <circle cx="160" cy="108" r="11.5" fill="none" stroke={palette.envelopeFlap} strokeOpacity="0.45" strokeWidth="1.2" />
+                  <path d="M160 101 L162 106 L167 108 L162 110 L160 115 L158 110 L153 108 L158 106 Z" fill={palette.envelopeFlap} fillOpacity="0.75" />
                 </svg>
               </div>
             </button>
@@ -400,7 +452,7 @@ export function EnvelopeCardExperience({
                       setSkipReveal(true);
                     }
                   }}
-                  className="absolute inset-0 backface-hidden rounded-2xl p-6 sm:p-7 flex flex-col justify-between overflow-y-auto border border-black/10"
+                  className="absolute inset-0 backface-hidden rounded-2xl p-6 sm:p-7 flex flex-col justify-between overflow-y-auto overscroll-contain border border-black/10"
                   style={{
                     backgroundColor: palette.paper,
                     color: '#18181B',
@@ -429,7 +481,7 @@ export function EnvelopeCardExperience({
                       className="text-3xl leading-snug"
                       style={{ fontFamily: 'var(--font-script)', color: palette.bg1 }}
                     >
-                      Dear {toName || 'Friend'},
+                      {phrases.greetingPrefix} {toName || phrases.fallbackRecipient},
                     </p>
 
                     <div
@@ -455,7 +507,7 @@ export function EnvelopeCardExperience({
 
                   <div className="pt-5 mt-4 flex items-end justify-between gap-2">
                     <div>
-                      <p className="text-xs text-zinc-500">With warmth,</p>
+                      <p className="text-xs text-zinc-500">{phrases.closing}</p>
                       <p
                         className="text-2xl leading-tight"
                         style={{

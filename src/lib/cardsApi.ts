@@ -43,7 +43,7 @@ export async function tryFetchJson<T>(
     return { available: false };
   }
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 2500);
+  const timeoutId = window.setTimeout(() => controller.abort(), 1500);
   try {
     const res = await fetch(url, { ...init, signal: controller.signal });
     const contentType = res.headers.get('content-type') || '';
@@ -182,36 +182,45 @@ export async function createCardFromDraft(
   const user = auth.currentUser;
   if (!user) throw new Error('Please sign in with Google first.');
 
-  const headers = await authHeaders();
-  const apiRes = await tryFetchJson<{
-    ok?: boolean;
-    error?: string;
-    cardId?: string;
-    sanitized?: {
-      templateId: string;
-      toName: string;
-      fromName: string;
-      message: string;
-      customTitle?: string;
-      customParticles?: ParticleKind;
-      customPaletteKey?: string;
-      locale: 'en' | 'rw' | 'fr';
-    };
-  }>('/api/cards/validate', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      templateId: draft.templateId,
-      toName: draft.toName,
-      fromName: draft.fromName,
-      message: draft.message,
-      customTitle: draft.customTitle,
-      customParticles: draft.customParticles,
-      customPaletteKey: draft.customPaletteKey,
-      locale: draft.locale,
-      mode: 'create',
-    }),
-  });
+  let headers: HeadersInit | null = null;
+  let apiRes: Awaited<
+    ReturnType<
+      typeof tryFetchJson<{
+        ok?: boolean;
+        error?: string;
+        cardId?: string;
+        sanitized?: {
+          templateId: string;
+          toName: string;
+          fromName: string;
+          message: string;
+          customTitle?: string;
+          customParticles?: ParticleKind;
+          customPaletteKey?: string;
+          locale: 'en' | 'rw' | 'fr';
+        };
+      }>
+    >
+  > = { available: false };
+
+  if (cachedApiAvailable !== false) {
+    headers = await authHeaders();
+    apiRes = await tryFetchJson('/api/cards/validate', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        templateId: draft.templateId,
+        toName: draft.toName,
+        fromName: draft.fromName,
+        message: draft.message,
+        customTitle: draft.customTitle,
+        customParticles: draft.customParticles,
+        customPaletteKey: draft.customPaletteKey,
+        locale: draft.locale,
+        mode: 'create',
+      }),
+    });
+  }
 
   let cardId: string;
   let sanitized: {
@@ -310,7 +319,7 @@ export async function createCardFromDraft(
     // Non-fatal profile counter update
   }
 
-  if (cachedApiAvailable !== false) {
+  if (cachedApiAvailable !== false && headers) {
     fetch('/api/cards/created', {
       method: 'POST',
       headers,
@@ -367,28 +376,36 @@ export async function updateExistingCardText(
   const user = auth.currentUser;
   if (!user) throw new Error('Please sign in with Google first.');
 
-  const headers = await authHeaders();
-  const apiRes = await tryFetchJson<{
-    ok?: boolean;
-    error?: string;
-    sanitized?: {
-      templateId: string;
-      toName: string;
-      fromName: string;
-      message: string;
-      customTitle?: string;
-      customParticles?: ParticleKind;
-      customPaletteKey?: string;
-      locale: 'en' | 'rw' | 'fr';
-    };
-  }>('/api/cards/validate', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      ...updates,
-      mode: 'update',
-    }),
-  });
+  let apiRes: Awaited<
+    ReturnType<
+      typeof tryFetchJson<{
+        ok?: boolean;
+        error?: string;
+        sanitized?: {
+          templateId: string;
+          toName: string;
+          fromName: string;
+          message: string;
+          customTitle?: string;
+          customParticles?: ParticleKind;
+          customPaletteKey?: string;
+          locale: 'en' | 'rw' | 'fr';
+        };
+      }>
+    >
+  > = { available: false };
+
+  if (cachedApiAvailable !== false) {
+    const headers = await authHeaders();
+    apiRes = await tryFetchJson('/api/cards/validate', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ...updates,
+        mode: 'update',
+      }),
+    });
+  }
 
   let sanitized: {
     templateId: string;
@@ -531,7 +548,7 @@ export async function fetchMyCards(): Promise<CardRecord[]> {
     .filter((c) => c.status === 'ready')
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-  if (cards.length === 0) return [];
+  if (cards.length === 0 || cachedApiAvailable === false) return cards;
 
   try {
     const token = await user.getIdToken();

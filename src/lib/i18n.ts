@@ -92,3 +92,31 @@ export const TRANSLATIONS: Record<Locale, TranslationMessages> = {
 export function t(locale: Locale = 'en'): TranslationMessages {
   return TRANSLATIONS[locale] || TRANSLATIONS.en;
 }
+
+export interface CardInsidePhrases {
+  greetingPrefix: string;
+  fallbackRecipient: string;
+  closing: string;
+}
+
+export function getCardPhrases(locale: Locale = 'en'): CardInsidePhrases {
+  if (locale === 'rw') {
+    return {
+      greetingPrefix: 'Mukundwa',
+      fallbackRecipient: 'Nshuti',
+      closing: 'N’urukundo rwinshi,',
+    };
+  }
+  if (locale === 'fr') {
+    return {
+      greetingPrefix: 'Cher(ère)',
+      fallbackRecipient: 'Ami(e)',
+      closing: 'Chaleureusement,',
+    };
+  }
+  return {
+    greetingPrefix: 'Dear',
+    fallbackRecipient: 'Friend',
+    closing: 'With warmth,',
+  };
+}

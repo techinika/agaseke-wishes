@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Gift, LogIn, MailOpen, Moon, Sun, Wand2 } from 'lucide-react';
 import { AgasekeLogo } from './AgasekeLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 import { getAgasekeUrl } from '../config/app';
 import { useAuth } from '../context/AuthContext';
 import { getThemePreference, setThemePreference, type ThemePreference } from '../lib/drafts';
@@ -126,6 +127,7 @@ export function AppShell({
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
             {user ? (
               <button
                 type="button"
@@ -170,7 +172,8 @@ export function AppShell({
               Agaseke
             </a>
           </p>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
+            <PWAInstallButton variant="footer" />
             <a
               href="/privacy"
               onClick={(e) => {

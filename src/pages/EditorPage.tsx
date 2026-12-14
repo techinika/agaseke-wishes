@@ -6,6 +6,7 @@ import { APP_CONFIG } from '../config/app';
 import { useAuth } from '../context/AuthContext';
 import { auth, db } from '../lib/firebase';
 import { createCardFromDraft, docToCardRecord, updateExistingCardText } from '../lib/cardsApi';
+import { getCardPhrases } from '../lib/i18n';
 import {
   createNewDraft,
   getActiveDraftId,
@@ -72,6 +73,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [effectBurstKey, setEffectBurstKey] = useState(0);
   const prefilledSenderRef = useRef(false);
+  const pickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (prefilledSenderRef.current || editCardId || editingCard) return;
@@ -185,11 +187,23 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
     () => resolveParticles(template, draft.customParticles),
     [template, draft.customParticles]
   );
+  const insidePhrases = useMemo(() => getCardPhrases(template.locale), [template.locale]);
 
   const visibleTemplates = useMemo(() => {
     if (occasionFilter === 'all') return TEMPLATES;
     return TEMPLATES.filter((t) => t.occasion === occasionFilter || t.secondaryOccasion === occasionFilter);
   }, [occasionFilter]);
+
+  useEffect(() => {
+    const container = pickerRef.current;
+    if (!container) return;
+    const activeEl = Array.from(container.querySelectorAll<HTMLElement>('[data-template-id]')).find(
+      (el) => el.dataset.templateId === template.id
+    );
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [template.id, occasionFilter, loadingEdit]);
 
   const handleSelectTemplate = (templateId: string) => {
     const nextTpl = getTemplateById(templateId);
@@ -256,6 +270,9 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
         setDrafts(loadDrafts());
         setEditingCard(created);
         setSendCard(created);
+        if (typeof window !== 'undefined') {
+          window.history.replaceState({}, '', `/new?edit=${encodeURIComponent(created.id)}`);
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save your card. Please try again.');
@@ -362,6 +379,20 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
 
       {loadingEdit ? (
         <div className="mt-8 h-64 rounded-2xl bg-black/5 dark:bg-white/5 animate-pulse" />
+      ) : editCardId && authReady && !user ? (
+        <div className="mt-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 p-8 text-center max-w-lg mx-auto">
+          <h2 className="text-lg font-bold">Sign in to edit this card</h2>
+          <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-300">
+            Continue with Google to load and edit your saved card.
+          </p>
+          <button
+            type="button"
+            onClick={() => setShowLoginGate(true)}
+            className="mt-5 min-h-[46px] px-5 py-2.5 rounded-xl btn-festive text-sm font-semibold"
+          >
+            Continue with Google
+          </button>
+        </div>
       ) : (
         <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left Column: Template Picker & Live Card Preview */}
@@ -388,13 +419,14 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
             </div>
 
             {/* Horizontal Snap Template Picker (120px thumbnails) */}
-            <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 no-scrollbar">
+            <div ref={pickerRef} className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 no-scrollbar">
               {visibleTemplates.map((tpl) => {
                 const selected = tpl.id === template.id;
                 return (
                   <button
                     key={tpl.id}
                     type="button"
+                    data-template-id={tpl.id}
                     onClick={() => handleSelectTemplate(tpl.id)}
                     className={`snap-start shrink-0 w-[120px] rounded-xl overflow-hidden text-left transition-all border-2 ${
                       selected
@@ -488,7 +520,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
                         className="text-2xl sm:text-3xl"
                         style={{ fontFamily: 'var(--font-script)', color: resolvedPalette.bg1 }}
                       >
-                        Dear {draft.toName || 'Friend'},
+                        {insidePhrases.greetingPrefix} {draft.toName || insidePhrases.fallbackRecipient},
                       </p>
                       <p
                         className="mt-3 text-[18px] leading-relaxed whitespace-pre-line break-words"
@@ -498,7 +530,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
                       </p>
                     </div>
                     <div className="pt-4">
-                      <p className="text-[11px] text-zinc-500">With warmth,</p>
+                      <p className="text-[11px] text-zinc-500">{insidePhrases.closing}</p>
                       <p
                         className="text-2xl leading-tight"
                         style={{ fontFamily: 'var(--font-script)', color: resolvedPalette.bg1 }}
@@ -627,7 +659,9 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
                   className="min-h-[36px] px-3 py-1 rounded-lg btn-festive-outline text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Wand2 className="w-3.5 h-3.5 text-agaseke-red" />
-                  <span>Another message</span>
+                  <span>
+                    Another message ({messageIndex + 1}/{template.messages.length})
+                  </span>
                 </button>
               </div>
               <textarea
@@ -710,11 +744,24 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
 
             {/* 3D Opening Confetti & Particle Customization */}
             <div className="rounded-xl bg-cream/60 dark:bg-zinc-950/60 p-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold inline-flex items-center gap-1.5">
                   <PartyPopper className="w-4 h-4 text-agaseke-red" />
                   <span>Opening confetti</span>
                 </span>
+                {draft.customParticles && draft.customParticles !== template.particles && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraft((prev) => ({ ...prev, customParticles: undefined, updatedAt: Date.now() }));
+                      setEffectBurstKey((k) => k + 1);
+                    }}
+                    className="text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-agaseke-red inline-flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset</span>
+                  </button>
+                )}
               </div>
               <div className="mt-2.5 flex flex-wrap gap-2">
                 {PARTICLE_EFFECT_OPTIONS.map((opt) => {

@@ -3,6 +3,7 @@ import { AuthProvider } from './context/AuthContext';
 import { applyRouteSeo } from './config/seo';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShell, type AppRoute } from './components/AppShell';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { HomePage } from './pages/HomePage';
 
 const EditorPage = lazy(() => import('./pages/EditorPage').then((m) => ({ default: m.EditorPage })));
@@ -132,6 +133,7 @@ export default function App() {
     <ErrorBoundary>
       <AuthProvider>
         <AppRouter />
+        <OfflineIndicator />
       </AuthProvider>
     </ErrorBoundary>
   );
