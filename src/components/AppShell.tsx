@@ -7,7 +7,7 @@ import { getThemePreference, setThemePreference, type ThemePreference } from '..
 import { t } from '../lib/i18n';
 import type { Locale } from '../types/card';
 
-export type AppRoute = 'home' | 'new' | 'my-cards' | 'privacy' | 'admin';
+export type AppRoute = 'home' | 'new' | 'my-cards' | 'privacy' | 'admin' | 'not-found';
 
 interface AppShellProps {
   currentRoute: AppRoute;

@@ -165,9 +165,16 @@ export function isFestiveMusicPlaying(): boolean {
   return musicPlaying;
 }
 
+function ensureUnmutedForChime(ctx: AudioContext): void {
+  if (!masterGain) return;
+  masterGain.gain.cancelScheduledValues(ctx.currentTime);
+  masterGain.gain.setValueAtTime(0.85, ctx.currentTime);
+}
+
 export function playEnvelopeOpenChime(): void {
   const ctx = getAudioContext();
   if (!ctx || !masterGain) return;
+  ensureUnmutedForChime(ctx);
 
   const now = ctx.currentTime;
   const notes = [523.25, 659.25, 783.99, 987.77, 1046.5];
@@ -179,6 +186,7 @@ export function playEnvelopeOpenChime(): void {
 export function playCardRevealFanfare(): void {
   const ctx = getAudioContext();
   if (!ctx || !masterGain) return;
+  ensureUnmutedForChime(ctx);
 
   const now = ctx.currentTime;
   // Sparkling upward cascade + warm celebration chord
@@ -193,6 +201,7 @@ export function playCardRevealFanfare(): void {
 export function playPageTurnChime(): void {
   const ctx = getAudioContext();
   if (!ctx || !masterGain) return;
+  ensureUnmutedForChime(ctx);
 
   const now = ctx.currentTime;
   playBellTone(ctx, 659.25, now, 0.45, 0.055, true);

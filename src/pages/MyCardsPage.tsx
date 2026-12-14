@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Copy, ExternalLink, MailOpen, PenLine, RefreshCw, Send, Trash2, Wand2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { fetchMyCards, softDeleteCard } from '../lib/cardsApi';
-import { getPublicCardUrl } from '../lib/share';
+import { fetchMyCards, softDeleteCard, subscribeMyCards } from '../lib/cardsApi';
+import { copyTextToClipboard, getPublicCardUrl } from '../lib/share';
 import { getTemplateById, resolvePalette } from '../templates/data';
 import { CardCover } from '../components/CardCover';
 import { LoginGateSheet } from '../components/LoginGateSheet';
@@ -33,6 +33,7 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
   const [showLoginGate, setShowLoginGate] = useState(false);
   const [activeSendCard, setActiveSendCard] = useState<CardRecord | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!user) {
@@ -54,22 +55,39 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
 
   useEffect(() => {
     if (!authReady) return;
-    load();
-  }, [authReady, load]);
+    if (!user) {
+      setCards([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    const unsubscribe = subscribeMyCards(
+      user.uid,
+      (list) => {
+        setCards(list);
+        setLoading(false);
+      },
+      () => {
+        setError('Could not load your cards right now. Please try again.');
+        setLoading(false);
+      }
+    );
+    return unsubscribe;
+  }, [authReady, user]);
 
   const handleCopy = async (card: CardRecord) => {
-    try {
-      await navigator.clipboard.writeText(getPublicCardUrl(card.id));
+    const ok = await copyTextToClipboard(getPublicCardUrl(card.id));
+    if (ok) {
       setCopiedId(card.id);
-      window.setTimeout(() => setCopiedId(null), 2000);
-    } catch {
-      // Ignore
+      window.setTimeout(() => setCopiedId((cur) => (cur === card.id ? null : cur)), 2000);
     }
   };
 
   const handleDelete = async (card: CardRecord) => {
     try {
       await softDeleteCard(card.id);
+      setConfirmDeleteId(null);
       setCards((prev) => prev.filter((c) => c.id !== card.id));
     } catch {
       setError('Could not delete this card right now.');
@@ -272,14 +290,33 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
                       <span>Preview</span>
                     </a>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(card)}
-                      className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold text-red-600 dark:text-red-400 inline-flex items-center gap-1 hover:bg-red-50 dark:hover:bg-red-950/30 ml-auto"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Delete</span>
-                    </button>
+                    {confirmDeleteId === card.id ? (
+                      <div className="flex items-center gap-1.5 ml-auto">
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(card)}
+                          className="min-h-[40px] px-3 py-1.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700"
+                        >
+                          Confirm delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="min-h-[40px] px-3 py-1.5 rounded-xl bg-black/5 dark:bg-white/10 text-xs font-medium"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(card.id)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold text-red-600 dark:text-red-400 inline-flex items-center gap-1 hover:bg-red-50 dark:hover:bg-red-950/30 ml-auto"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

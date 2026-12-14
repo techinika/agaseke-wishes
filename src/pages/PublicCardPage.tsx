@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Flag, MailOpen, Wand2, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { isBotUserAgent } from '../lib/bot';
 import { fetchPublicCard, recordPublicCardOpen, submitCardReport } from '../lib/cardsApi';
 import { getTemplateById } from '../templates/data';
 import { EnvelopeCardExperience } from '../components/EnvelopeCardExperience';
@@ -12,14 +13,19 @@ interface PublicCardPageProps {
   onNavigate: (path: string) => void;
 }
 
+const VIEW_DEDUPE_MS = 15000;
+const recentViewTimestamps = new Map<string, number>();
+
 export function PublicCardPage({ cardId, queryString, onNavigate }: PublicCardPageProps) {
-  const { user } = useAuth();
+  const { user, authReady } = useAuth();
   const [card, setCard] = useState<CardRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('');
   const [reportSent, setReportSent] = useState(false);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
   const recordedOpenRef = useRef<string | null>(null);
 
   const isPreviewFlag = new URLSearchParams(queryString).get('preview') === '1';
@@ -60,17 +66,27 @@ export function PublicCardPage({ cardId, queryString, onNavigate }: PublicCardPa
     };
   }, [cardId]);
 
-  const handleEnvelopeOpen = () => {
-    if (!card) return;
+  const trackRecipientView = useCallback(() => {
+    if (!authReady || !card || isPreviewFlag) return;
     const isOwner = Boolean(user && user.uid === card.ownerUid);
-    if (isOwner || isPreviewFlag) return;
+    if (isOwner) return;
+    if (typeof navigator !== 'undefined' && isBotUserAgent(navigator.userAgent)) return;
     if (recordedOpenRef.current === card.id) return;
+
+    const nowMs = Date.now();
+    const lastViewMs = recentViewTimestamps.get(card.id) || 0;
+    if (nowMs - lastViewMs < VIEW_DEDUPE_MS) {
+      recordedOpenRef.current = card.id;
+      return;
+    }
+
     recordedOpenRef.current = card.id;
+    recentViewTimestamps.set(card.id, nowMs);
 
     const hadFirstView = Boolean(card.firstViewedAt);
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(nowMs).toISOString();
     setCard((prev) =>
-      prev
+      prev && prev.id === card.id
         ? {
             ...prev,
             viewCount: prev.viewCount + 1,
@@ -81,16 +97,39 @@ export function PublicCardPage({ cardId, queryString, onNavigate }: PublicCardPa
     );
 
     void recordPublicCardOpen(card.id, hadFirstView);
+  }, [authReady, card, isPreviewFlag, user]);
+
+  useEffect(() => {
+    if (!loading && !notFound) {
+      trackRecipientView();
+    }
+  }, [loading, notFound, trackRecipientView]);
+
+  useEffect(() => {
+    if (!reportOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setReportOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [reportOpen]);
+
+  const handleEnvelopeOpen = () => {
+    trackRecipientView();
   };
 
   const handleReportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!card) return;
+    if (!card || reportBusy) return;
+    setReportBusy(true);
+    setReportError(null);
     try {
       await submitCardReport(card.id, reportReason.trim() || 'Inappropriate content');
       setReportSent(true);
     } catch {
-      // Ignore
+      setReportError('Could not submit your report right now. Please try again.');
+    } finally {
+      setReportBusy(false);
     }
   };
 
@@ -147,11 +186,19 @@ export function PublicCardPage({ cardId, queryString, onNavigate }: PublicCardPa
           });
           onNavigate(`/new?${qs.toString()}`);
         }}
-        onReportClick={() => setReportOpen(true)}
+        onReportClick={() => {
+          setReportReason('');
+          setReportSent(false);
+          setReportError(null);
+          setReportOpen(true);
+        }}
       />
 
       {reportOpen && (
         <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !reportBusy) setReportOpen(false);
+          }}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
@@ -202,11 +249,15 @@ export function PublicCardPage({ cardId, queryString, onNavigate }: PublicCardPa
                     className="mt-1.5 w-full px-3.5 py-2.5 rounded-xl border border-black/15 dark:border-white/15 bg-cream/40 dark:bg-zinc-950 text-sm"
                   />
                 </div>
+                {reportError && (
+                  <p className="text-xs font-medium text-red-600 dark:text-red-400">{reportError}</p>
+                )}
                 <button
                   type="submit"
-                  className="min-h-[46px] w-full rounded-xl btn-festive font-semibold text-sm"
+                  disabled={reportBusy}
+                  className="min-h-[46px] w-full rounded-xl btn-festive font-semibold text-sm disabled:opacity-60"
                 >
-                  Submit report
+                  {reportBusy ? 'Submitting...' : 'Submit report'}
                 </button>
               </form>
             )}

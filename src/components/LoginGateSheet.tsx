@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 interface LoginGateSheetProps {
   open: boolean;
   onClose: () => void;
-  onSignedIn: () => Promise<void> | void;
+  onSignedIn: (user: User) => Promise<void> | void;
   reason?: string;
 }
 
@@ -19,6 +20,15 @@ export function LoginGateSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const handleGoogleSignIn = async () => {
@@ -27,7 +37,7 @@ export function LoginGateSheet({
     try {
       const user = await signInWithGoogle();
       if (user) {
-        await onSignedIn();
+        await onSignedIn(user);
         onClose();
       }
     } catch (err) {
@@ -44,6 +54,9 @@ export function LoginGateSheet({
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
       role="dialog"
       aria-modal="true"

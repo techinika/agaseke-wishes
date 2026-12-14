@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { Check, Copy, ExternalLink, Mail, MessageCircle, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, Copy, ExternalLink, Mail, MessageCircle, Share2, X } from 'lucide-react';
 import type { CardRecord, SentChannel } from '../types/card';
-import { buildMailtoUrl, buildWhatsAppUrl, getPublicCardUrl } from '../lib/share';
+import { buildCardShareText, buildMailtoUrl, buildWhatsAppUrl, copyTextToClipboard, getPublicCardUrl } from '../lib/share';
 import { recordCardSent } from '../lib/cardsApi';
 
 interface SendSheetProps {
@@ -14,6 +14,7 @@ interface SendSheetProps {
 export function SendSheet({ card, onClose, onSentRecorded, onOpenMyCards }: SendSheetProps) {
   const [recipientEmail, setRecipientEmail] = useState('');
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [recordedLabel, setRecordedLabel] = useState<string | null>(
     card.sentVia
       ? card.sentVia === 'whatsapp'
@@ -24,9 +25,18 @@ export function SendSheet({ card, onClose, onSentRecorded, onOpenMyCards }: Send
       : null
   );
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const publicUrl = getPublicCardUrl(card.id);
   const waUrl = buildWhatsAppUrl(card.toName, publicUrl);
   const mailUrl = buildMailtoUrl(card.toName, card.fromName, publicUrl, recipientEmail);
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   const markChannel = async (channel: SentChannel) => {
     const labelMap: Record<SentChannel, string> = {
@@ -40,18 +50,36 @@ export function SendSheet({ card, onClose, onSentRecorded, onOpenMyCards }: Send
   };
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(publicUrl);
+    setCopyError(null);
+    const ok = await copyTextToClipboard(publicUrl);
+    if (ok) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2200);
+      window.setTimeout(() => setCopied(false), 2200);
+      await markChannel('copied');
+    } else {
+      setCopyError('Select and copy the link above manually.');
+    }
+  };
+
+  const handleNativeShare = async () => {
+    if (!canNativeShare) return;
+    try {
+      await navigator.share({
+        title: `A card for ${card.toName}`,
+        text: buildCardShareText(card.toName, publicUrl),
+        url: publicUrl,
+      });
       await markChannel('copied');
     } catch {
-      // Fallback
+      // User dismissed native share sheet
     }
   };
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
@@ -91,9 +119,10 @@ export function SendSheet({ card, onClose, onSentRecorded, onOpenMyCards }: Send
             <span>{copied ? 'Copied' : 'Copy link'}</span>
           </button>
         </div>
+        {copyError && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{copyError}</p>}
 
         {/* Big Channel Buttons */}
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className={`mt-5 grid grid-cols-1 ${canNativeShare ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
           <a
             href={waUrl}
             target="_blank"
@@ -113,6 +142,17 @@ export function SendSheet({ card, onClose, onSentRecorded, onOpenMyCards }: Send
             <Mail className="w-5 h-5" />
             <span>Email</span>
           </a>
+
+          {canNativeShare && (
+            <button
+              type="button"
+              onClick={handleNativeShare}
+              className="min-h-[52px] px-5 py-3 rounded-xl btn-festive-outline font-semibold text-sm flex items-center justify-center gap-2"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Share</span>
+            </button>
+          )}
         </div>
 
         {/* Optional recipient email */}

@@ -122,4 +122,6 @@ export async function testConnection(): Promise<void> {
   }
 }
 
-testConnection();
+if (import.meta.env.DEV) {
+  testConnection();
+}

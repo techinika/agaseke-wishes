@@ -127,13 +127,50 @@ describe('Bot detection & rate limits', () => {
     expect(() => mod.stopFestiveMusic()).not.toThrow();
   });
 
-  it('marks public routes indexable and keeps private card/account/admin routes noindex', async () => {
+  it('marks public routes indexable and keeps private card/account/admin/404 routes noindex', async () => {
     const { getSeoForPath } = await import('../src/config/seo');
     expect(getSeoForPath('/').robots).toBe('index, follow');
     expect(getSeoForPath('/new').robots).toBe('index, follow');
+    const tplSeo = getSeoForPath('/new', '?template=wishes-golden');
+    expect(tplSeo.robots).toBe('index, follow');
+    expect(tplSeo.canonicalPath).toBe('/new');
+    expect(tplSeo.title).toContain('Golden Laurel');
     expect(getSeoForPath('/privacy').robots).toBe('index, follow');
     expect(getSeoForPath('/my-cards').robots).toBe('noindex, nofollow');
     expect(getSeoForPath('/admin').robots).toBe('noindex, nofollow');
     expect(getSeoForPath('/c/ABCDEFGH23').robots).toBe('noindex, nofollow');
+    const notFoundSeo = getSeoForPath('/unknown-route');
+    expect(notFoundSeo.robots).toBe('noindex, nofollow');
+    expect(notFoundSeo.isNotFound).toBe(true);
+  });
+
+  it('validates all card templates including birthday, wedding, nice day, family, and love cards', async () => {
+    const { TEMPLATES, OCCASION_FILTERS } = await import('../src/templates/data');
+    const seenIds = new Set<string>();
+
+    expect(OCCASION_FILTERS.some((f) => f.id === 'birthday')).toBe(true);
+    expect(OCCASION_FILTERS.some((f) => f.id === 'wedding')).toBe(true);
+
+    for (const tpl of TEMPLATES) {
+      expect(seenIds.has(tpl.id)).toBe(false);
+      seenIds.add(tpl.id);
+      expect(tpl.id).toMatch(/^[a-z0-9-]+$/);
+      expect(tpl.id.length).toBeLessThanOrEqual(40);
+      expect(tpl.frontTitle.length).toBeGreaterThanOrEqual(1);
+      expect(tpl.frontTitle.length).toBeLessThanOrEqual(60);
+      expect(tpl.messages.length).toBeGreaterThanOrEqual(4);
+
+      const res = validateAndSanitizeCard({
+        templateId: tpl.id,
+        toName: 'Aline',
+        fromName: 'Eric',
+        message: tpl.messages[0],
+        customTitle: tpl.frontTitle,
+        customParticles: tpl.particles,
+        locale: tpl.locale,
+        isVerifiedUser: true,
+      });
+      expect(res.ok).toBe(true);
+    }
   });
 });

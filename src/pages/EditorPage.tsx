@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { Eye, Palette, PartyPopper, RotateCcw, Send, Type, Wand2 } from 'lucide-react';
 import { APP_CONFIG } from '../config/app';
 import { useAuth } from '../context/AuthContext';
-import { db } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
 import { createCardFromDraft, docToCardRecord, updateExistingCardText } from '../lib/cardsApi';
 import {
   createNewDraft,
@@ -70,6 +71,31 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [effectBurstKey, setEffectBurstKey] = useState(0);
+  const prefilledSenderRef = useRef(false);
+
+  useEffect(() => {
+    if (prefilledSenderRef.current || editCardId || editingCard) return;
+    const displayName = user?.displayName?.trim();
+    if (!displayName) return;
+    prefilledSenderRef.current = true;
+    setDraft((prev) => {
+      if (prev.fromName.trim()) return prev;
+      return {
+        ...prev,
+        fromName: displayName.slice(0, APP_CONFIG.limits.fromNameMax),
+        updatedAt: Date.now(),
+      };
+    });
+  }, [user, editCardId, editingCard]);
+
+  useEffect(() => {
+    if (!showFullPreview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowFullPreview(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showFullPreview]);
 
   useEffect(() => {
     if (editCardId) return;
@@ -193,8 +219,9 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
     }));
   };
 
-  const handleCreateOrUpdateCard = async () => {
+  const handleCreateOrUpdateCard = async (signedInUser?: User) => {
     setError(null);
+    const activeUser = signedInUser || user || auth.currentUser;
     const check = validateAndSanitizeCard({
       templateId: draft.templateId,
       toName: draft.toName,
@@ -204,7 +231,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
       customParticles: draft.customParticles,
       customPaletteKey: draft.customPaletteKey,
       locale: draft.locale,
-      isVerifiedUser: Boolean(user?.emailVerified),
+      isVerifiedUser: Boolean(activeUser?.emailVerified),
     });
 
     if (!check.ok) {
@@ -212,7 +239,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
       return;
     }
 
-    if (!user) {
+    if (!activeUser) {
       setShowLoginGate(true);
       return;
     }
@@ -224,9 +251,10 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
         setEditingCard(updated);
         setSendCard(updated);
       } else {
-        const created = await createCardFromDraft(draft);
+        const created = await createCardFromDraft(check.sanitized!);
         removeDraft(draft.draftId);
         setDrafts(loadDrafts());
+        setEditingCard(created);
         setSendCard(created);
       }
     } catch (err) {
@@ -246,6 +274,17 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
     const fresh = createNewDraft(draft.templateId);
     setDraft(fresh);
     setError(null);
+  };
+
+  const handleStartNewCard = () => {
+    setEditingCard(null);
+    setSendCard(null);
+    setError(null);
+    const fresh = createNewDraft(draft.templateId);
+    setDraft(fresh);
+    if (editCardId || requestedTemplate || requestedTo) {
+      onNavigate('/new');
+    }
   };
 
   if (showFullPreview) {
@@ -278,30 +317,40 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
           </h1>
         </div>
 
-        {!editingCard && drafts.length > 0 && (
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full">
-            {drafts.slice(0, 3).map((d, idx) => (
+        {editingCard ? (
+          <button
+            type="button"
+            onClick={handleStartNewCard}
+            className="min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium btn-festive-outline whitespace-nowrap shrink-0"
+          >
+            + New card
+          </button>
+        ) : (
+          drafts.length > 0 && (
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full">
+              {drafts.slice(0, 3).map((d, idx) => (
+                <button
+                  key={d.draftId}
+                  type="button"
+                  onClick={() => handleSwitchDraft(d)}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border ${
+                    d.draftId === draft.draftId
+                      ? 'border-agaseke-red bg-agaseke-red/10 text-agaseke-red'
+                      : 'border-black/10 dark:border-white/15 bg-white dark:bg-zinc-900'
+                  }`}
+                >
+                  {d.toName ? `To ${d.toName}` : `Draft ${idx + 1}`}
+                </button>
+              ))}
               <button
-                key={d.draftId}
                 type="button"
-                onClick={() => handleSwitchDraft(d)}
-                className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border ${
-                  d.draftId === draft.draftId
-                    ? 'border-agaseke-red bg-agaseke-red/10 text-agaseke-red'
-                    : 'border-black/10 dark:border-white/15 bg-white dark:bg-zinc-900'
-                }`}
+                onClick={handleNewBlankDraft}
+                className="min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium btn-festive-outline whitespace-nowrap shrink-0"
               >
-                {d.toName ? `To ${d.toName}` : `Draft ${idx + 1}`}
+                + New draft
               </button>
-            ))}
-            <button
-              type="button"
-              onClick={handleNewBlankDraft}
-              className="min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium btn-festive-outline whitespace-nowrap shrink-0"
-            >
-              + New draft
-            </button>
-          </div>
+            </div>
+          )
         )}
       </div>
 
@@ -431,7 +480,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
                   />
                 ) : previewSide === 'inside' ? (
                   <div
-                    className="w-full h-full p-5 sm:p-6 flex flex-col justify-between"
+                    className="w-full h-full p-5 sm:p-6 flex flex-col justify-between overflow-y-auto"
                     style={{ backgroundColor: resolvedPalette.paper, color: '#18181B' }}
                   >
                     <div>
@@ -703,7 +752,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
               <button
                 type="button"
                 disabled={submitting}
-                onClick={handleCreateOrUpdateCard}
+                onClick={() => void handleCreateOrUpdateCard()}
                 className="min-h-[48px] flex-1 px-5 py-3 rounded-xl btn-festive font-semibold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-60"
               >
                 <Send className="w-4 h-4" />
@@ -719,7 +768,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
         <button
           type="button"
           disabled={submitting}
-          onClick={handleCreateOrUpdateCard}
+          onClick={() => void handleCreateOrUpdateCard()}
           className="min-h-[46px] w-full rounded-xl btn-festive font-semibold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-60"
         >
           <Send className="w-4 h-4" />
@@ -730,7 +779,7 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
       <LoginGateSheet
         open={showLoginGate}
         onClose={() => setShowLoginGate(false)}
-        onSignedIn={handleCreateOrUpdateCard}
+        onSignedIn={(signedInUser) => handleCreateOrUpdateCard(signedInUser)}
       />
 
       {sendCard && (

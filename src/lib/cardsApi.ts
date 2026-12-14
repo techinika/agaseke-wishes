@@ -5,6 +5,7 @@ import {
   getDocs,
   increment,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -257,7 +258,6 @@ export async function createCardFromDraft(
     id: cardId,
     ownerUid: user.uid,
     ownerName,
-    ownerEmail,
     templateId: template.id,
     occasion: template.occasion,
     toName: sanitized.toName,
@@ -284,6 +284,7 @@ export async function createCardFromDraft(
     handleFirestoreError(error, OperationType.CREATE, `${APP_CONFIG.collections.cards}/${cardId}`);
   }
 
+  // Profile stats increment is non-fatal so card creation never fails after card write succeeds
   try {
     const userRef = doc(db, APP_CONFIG.collections.users, user.uid);
     const existing = await getDoc(userRef);
@@ -298,16 +299,15 @@ export async function createCardFromDraft(
         lastActiveAt: serverTimestamp(),
       });
     } else {
-      const prevCount = Number(existing.data().cardsCreated || 0);
       await updateDoc(userRef, {
         displayName: ownerName,
         email: ownerEmail,
-        cardsCreated: prevCount + 1,
+        cardsCreated: increment(1),
         lastActiveAt: serverTimestamp(),
       });
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${APP_CONFIG.collections.users}/${user.uid}`);
+  } catch {
+    // Non-fatal profile counter update
   }
 
   if (cachedApiAvailable !== false) {
@@ -565,6 +565,27 @@ export async function fetchMyCards(): Promise<CardRecord[]> {
   return cards;
 }
 
+export function subscribeMyCards(
+  ownerUid: string,
+  onCards: (cards: CardRecord[]) => void,
+  onError?: () => void
+): () => void {
+  const q = query(collection(db, APP_CONFIG.collections.cards), where('ownerUid', '==', ownerUid), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const cards = snapshot.docs
+        .map((d) => docToCardRecord(d.id, d.data() as Record<string, unknown>))
+        .filter((c) => c.status === 'ready')
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onCards(cards);
+    },
+    () => {
+      onError?.();
+    }
+  );
+}
+
 export async function fetchPublicCard(cardId: string): Promise<CardRecord | null> {
   try {
     const snap = await getDoc(doc(db, APP_CONFIG.collections.cards, cardId));
@@ -586,14 +607,16 @@ export async function fetchPublicCard(cardId: string): Promise<CardRecord | null
   return null;
 }
 
-export async function recordPublicCardOpen(cardId: string, hasFirstViewed: boolean): Promise<void> {
+export async function recordPublicCardOpen(cardId: string, hasFirstViewed: boolean): Promise<boolean> {
   const cardRef = doc(db, APP_CONFIG.collections.cards, cardId);
+  let recorded = false;
   try {
     await updateDoc(cardRef, {
       viewCount: increment(1),
       lastViewedAt: serverTimestamp(),
       ...(hasFirstViewed ? {} : { firstViewedAt: serverTimestamp() }),
     });
+    recorded = true;
   } catch {
     if (!hasFirstViewed) {
       try {
@@ -601,6 +624,7 @@ export async function recordPublicCardOpen(cardId: string, hasFirstViewed: boole
           viewCount: increment(1),
           lastViewedAt: serverTimestamp(),
         });
+        recorded = true;
       } catch {
         // Non-fatal telemetry failure
       }
@@ -614,6 +638,8 @@ export async function recordPublicCardOpen(cardId: string, hasFirstViewed: boole
       body: JSON.stringify({ isOwner: false }),
     });
   }
+
+  return recorded;
 }
 
 export async function submitCardReport(cardId: string, reason: string): Promise<void> {

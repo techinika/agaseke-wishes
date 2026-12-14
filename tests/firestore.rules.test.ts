@@ -38,6 +38,9 @@ describe('Firestore security rules invariants', () => {
     expect(content).toContain('wishesIncoming().viewCount == wishesExisting().viewCount + 1');
     expect(content).toContain('wishesIncoming().isAdmin == false');
     expect(content).toContain('wishesIncoming().isAdmin == wishesExisting().isAdmin');
-    expect(content).toContain('allow list: if wishesIsVerified() && (');
+    expect(content).toContain('allow list: if wishesIsVerified() && resource != null && (');
+    expect(content).toContain("data.occasion in ['wishes', 'birthday', 'wedding',");
+    expect(content).toContain("data.status == 'ready'");
+    expect(content).toContain('data.flags.hidden == false');
   });
 });

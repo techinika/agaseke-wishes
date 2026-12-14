@@ -51,12 +51,12 @@ export function EnvelopeCardExperience({
   const [revealedWordCount, setRevealedWordCount] = useState(0);
   const [skipReveal, setSkipReveal] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [burstKey, setBurstKey] = useState(0);
   const [pointerActive, setPointerActive] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const openedRef = useRef(false);
+  const openTimerRef = useRef<number | null>(null);
 
   const palette = useMemo(
     () => resolvePalette(template, customPaletteKey),
@@ -113,6 +113,10 @@ export function EnvelopeCardExperience({
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
+      if (openTimerRef.current !== null) {
+        window.clearTimeout(openTimerRef.current);
+        openTimerRef.current = null;
+      }
       stopFestiveMusic();
     };
   }, [soundEnabled]);
@@ -136,7 +140,9 @@ export function EnvelopeCardExperience({
     }
 
     setStage('opening-envelope');
-    window.setTimeout(() => {
+    if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current);
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
       setStage('cover');
       setLiveAnnouncement('Envelope opened. Tap the card to read your message.');
     }, 820);
@@ -166,10 +172,14 @@ export function EnvelopeCardExperience({
 
     const nx = xPct / 100 - 0.5;
     const ny = yPct / 100 - 0.5;
-    setTilt({
-      rx: Math.max(-8, Math.min(8, -ny * 13)),
-      ry: Math.max(-8, Math.min(8, nx * 13)),
-    });
+    const rx = Math.max(-8, Math.min(8, -ny * 13));
+    const ry = Math.max(-8, Math.min(8, nx * 13));
+    el.style.setProperty('--tilt-rx', `${rx.toFixed(2)}deg`);
+    el.style.setProperty('--tilt-ry', `${ry.toFixed(2)}deg`);
+    el.style.setProperty('--env-tilt-rx', `${(rx * 0.7).toFixed(2)}deg`);
+    el.style.setProperty('--env-tilt-ry', `${(ry * 0.7).toFixed(2)}deg`);
+    el.style.setProperty('--shadow-x', `${(-ry * 1.5).toFixed(1)}px`);
+    el.style.setProperty('--shadow-y', `${(18 + rx * 1.5).toFixed(1)}px`);
   };
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -183,7 +193,15 @@ export function EnvelopeCardExperience({
 
   const resetTilt = () => {
     setPointerActive(false);
-    setTilt({ rx: 0, ry: 0 });
+    const el = stageRef.current;
+    if (el) {
+      el.style.setProperty('--tilt-rx', '0deg');
+      el.style.setProperty('--tilt-ry', '0deg');
+      el.style.setProperty('--env-tilt-rx', '0deg');
+      el.style.setProperty('--env-tilt-ry', '0deg');
+      el.style.setProperty('--shadow-x', '0px');
+      el.style.setProperty('--shadow-y', '18px');
+    }
   };
 
   const fromFirstName = useMemo(() => {
@@ -285,7 +303,7 @@ export function EnvelopeCardExperience({
                 transform:
                   stage === 'opening-envelope'
                     ? 'translateY(36px) scale(0.96)'
-                    : `rotateX(${tilt.rx * 0.7}deg) rotateY(${tilt.ry * 0.7}deg)`,
+                    : 'rotateX(var(--env-tilt-rx, 0deg)) rotateY(var(--env-tilt-ry, 0deg))',
                 opacity: stage === 'opening-envelope' ? 0.15 : 1,
                 transition: 'transform 220ms ease-out, opacity 700ms ease',
               }}
@@ -360,9 +378,9 @@ export function EnvelopeCardExperience({
             <div
               className="relative w-full h-full preserve-3d"
               style={{
-                transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+                transform: 'rotateX(var(--tilt-rx, 0deg)) rotateY(var(--tilt-ry, 0deg))',
                 transition: 'transform 160ms ease-out',
-                boxShadow: `${-tilt.ry * 1.5}px ${18 + tilt.rx * 1.5}px 44px rgba(0, 0, 0, 0.42)`,
+                boxShadow: 'var(--shadow-x, 0px) var(--shadow-y, 18px) 44px rgba(0, 0, 0, 0.42)',
               }}
             >
               {/* Inner spread + Back cover flip body */}
@@ -395,6 +413,7 @@ export function EnvelopeCardExperience({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (revealComplete) setSkipReveal(true);
                           if (soundEnabled) playPageTurnChime();
                           setStage('cover');
                           setLiveAnnouncement('Returned to card cover');
@@ -414,7 +433,7 @@ export function EnvelopeCardExperience({
                     </p>
 
                     <div
-                      className="mt-4 text-[18px] sm:text-[19px] leading-relaxed whitespace-pre-line"
+                      className="mt-4 text-[18px] sm:text-[19px] leading-relaxed whitespace-pre-line select-text"
                       style={{ fontFamily: 'var(--font-serif)', color: '#18181B' }}
                     >
                       <span className="sr-only">{message}</span>

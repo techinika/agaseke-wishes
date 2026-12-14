@@ -68,7 +68,7 @@ service cloud.firestore {
         (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
         data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 40 &&
         data.templateId.matches('^[a-z0-9\\-]+$') &&
-        data.occasion in ['wishes', 'friend', 'love', 'thanks', 'family', 'team', 'peace'] &&
+        data.occasion in ['wishes', 'birthday', 'wedding', 'friend', 'love', 'thanks', 'family', 'team', 'peace'] &&
         data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 60 &&
         data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 60 &&
         data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
@@ -142,24 +142,27 @@ service cloud.firestore {
         wishesIncoming().diff(wishesExisting()).affectedKeys().hasOnly([
           'viewCount', 'firstViewedAt', 'lastViewedAt'
         ]) &&
+        wishesExisting().viewCount is number &&
         wishesIncoming().viewCount is number &&
         wishesIncoming().viewCount == wishesExisting().viewCount + 1 &&
         wishesIncoming().lastViewedAt == request.time &&
         (
-          (wishesExisting().firstViewedAt == null && wishesIncoming().firstViewedAt == request.time) ||
-          (wishesExisting().firstViewedAt != null && wishesIncoming().firstViewedAt == wishesExisting().firstViewedAt)
+          ((!('firstViewedAt' in wishesExisting()) || wishesExisting().firstViewedAt == null) &&
+            wishesIncoming().firstViewedAt == request.time) ||
+          (('firstViewedAt' in wishesExisting() && wishesExisting().firstViewedAt != null) &&
+            wishesIncoming().firstViewedAt == wishesExisting().firstViewedAt)
         );
     }
 
     match /wishes_cards/{cardId} {
       // Single-doc public read allowed only by exact unguessable cardId when ready & not hidden
-      allow get: if wishesIsValidCardId(cardId) && (
+      allow get: if wishesIsValidCardId(cardId) && resource != null && (
         (wishesExisting().status == 'ready' && wishesExisting().flags.hidden == false) ||
         (wishesIsVerified() && (wishesExisting().ownerUid == request.auth.uid || wishesIsAdmin()))
       );
 
       // List queries strictly enforced against ownerUid or verified admin (never open list)
-      allow list: if wishesIsVerified() && (
+      allow list: if wishesIsVerified() && resource != null && (
         wishesExisting().ownerUid == request.auth.uid || wishesIsAdmin()
       );
 
@@ -179,7 +182,8 @@ service cloud.firestore {
         wishesIncoming().createdAt == request.time &&
         wishesIncoming().updatedAt == request.time;
 
-      allow update: if wishesIsValidCardId(cardId) &&
+      allow update: if resource != null &&
+        wishesIsValidCardId(cardId) &&
         wishesIsValidCard(wishesIncoming()) &&
         wishesIncoming().id == wishesExisting().id &&
         wishesIncoming().ownerUid == wishesExisting().ownerUid &&
@@ -240,12 +244,14 @@ service cloud.firestore {
       allow get: if wishesIsValidId(reportId) && wishesIsAdmin();
       allow list: if wishesIsAdmin();
 
-      // Recipients (who do not sign in) can submit reports for valid existing cards
+      // Recipients (who do not sign in) can submit reports for valid active cards
       allow create: if wishesIsValidId(reportId) &&
         wishesIsValidReport(wishesIncoming()) &&
         wishesIncoming().status == 'open' &&
         wishesIncoming().createdAt == request.time &&
-        exists(/databases/$(database)/documents/wishes_cards/$(wishesIncoming().cardId));
+        exists(/databases/$(database)/documents/wishes_cards/$(wishesIncoming().cardId)) &&
+        get(/databases/$(database)/documents/wishes_cards/$(wishesIncoming().cardId)).data.status == 'ready' &&
+        get(/databases/$(database)/documents/wishes_cards/$(wishesIncoming().cardId)).data.flags.hidden == false;
 
       allow update: if wishesIsValidId(reportId) &&
         wishesIsAdmin() &&

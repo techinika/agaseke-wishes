@@ -1,4 +1,13 @@
-export type Occasion = 'wishes' | 'friend' | 'love' | 'thanks' | 'family' | 'team' | 'peace';
+export type Occasion =
+  | 'wishes'
+  | 'birthday'
+  | 'wedding'
+  | 'friend'
+  | 'love'
+  | 'thanks'
+  | 'family'
+  | 'team'
+  | 'peace';
 
 export type Locale = 'en' | 'rw' | 'fr';
 
@@ -11,6 +20,11 @@ export type TemplateArt =
   | 'agaseke-basket'
   | 'floral-bouquet'
   | 'celebration-ribbons'
+  | 'birthday-cake'
+  | 'wedding-rings'
+  | 'sunrise-smile'
+  | 'family-embrace'
+  | 'rose-crest'
   | 'tree'
   | 'star-house'
   | 'ornament-hearts'

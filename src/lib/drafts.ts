@@ -77,6 +77,16 @@ export function setActiveDraftId(draftId: string): void {
   }
 }
 
+export function clearAllDrafts(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(DRAFTS_KEY);
+    window.localStorage.removeItem(ACTIVE_DRAFT_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export function getThemePreference(): ThemePreference {

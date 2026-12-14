@@ -407,5 +407,143 @@ export function TemplateArtSvg({ art, palette, className = 'w-full h-full' }: Te
           <rect x="72" y="152" width="56" height="9" rx="4.5" fill={accent} />
         </svg>
       );
+
+    case 'birthday-cake':
+      return (
+        <svg viewBox="0 0 200 180" fill="none" className={className} aria-hidden="true">
+          <circle cx="100" cy="96" r="56" fill={accent} fillOpacity="0.1" />
+          <circle cx="100" cy="96" r="50" stroke={accent} strokeOpacity="0.24" strokeDasharray="4 4" />
+          {/* Three glowing candles */}
+          {[76, 100, 124].map((cx, i) => (
+            <g key={cx}>
+              <path
+                d={`M${cx} 28 C${cx - 6} 38 ${cx - 5} 45 ${cx} 48 C${cx + 5} 45 ${cx + 6} 38 ${cx} 28 Z`}
+                fill={accent}
+              />
+              <rect x={cx - 3.5} y={50} width="7" height="24" rx="3" fill={i === 1 ? accent : ink} fillOpacity="0.92" />
+            </g>
+          ))}
+          {/* Upper tier */}
+          <rect x="66" y="74" width="68" height="32" rx="8" fill={ink} fillOpacity="0.16" stroke={accent} strokeWidth="2.5" />
+          <path
+            d="M68 85 Q80 94 90 85 Q100 94 110 85 Q120 94 132 85"
+            stroke={accent}
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          />
+          {/* Lower tier */}
+          <rect x="48" y="106" width="104" height="42" rx="10" fill={ink} fillOpacity="0.22" stroke={ink} strokeWidth="2" />
+          <path
+            d="M50 120 Q65 130 80 120 Q95 130 110 120 Q125 130 150 120"
+            stroke={accent}
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+          {/* Decorative sprinkles */}
+          <circle cx="72" cy="136" r="3" fill={accent} />
+          <circle cx="100" cy="136" r="3" fill={ink} />
+          <circle cx="128" cy="136" r="3" fill={accent} />
+          {/* Cake stand */}
+          <rect x="38" y="148" width="124" height="8" rx="4" fill={accent} />
+          {/* Ambient stars */}
+          <path d="M42 44 L44.5 50 L50.5 52.5 L44.5 55 L42 61 L39.5 55 L33.5 52.5 L39.5 50 Z" fill={accent} />
+          <path d="M158 46 L160.5 52 L166.5 54.5 L160.5 57 L158 63 L155.5 57 L149.5 54.5 L155.5 52 Z" fill={ink} />
+        </svg>
+      );
+
+    case 'wedding-rings':
+      return (
+        <svg viewBox="0 0 200 180" fill="none" className={className} aria-hidden="true">
+          <circle cx="100" cy="94" r="56" stroke={accent} strokeOpacity="0.24" strokeDasharray="4 4" />
+          {/* Radiant diamond crest above */}
+          <circle cx="100" cy="40" r="16" fill={accent} fillOpacity="0.16" />
+          <path d="M100 22 L114 38 L100 54 L86 38 Z" fill={ink} fillOpacity="0.92" stroke={accent} strokeWidth="2" />
+          <path d="M86 38 H114 M100 22 L95 38 L100 54 M100 22 L105 38 L100 54" stroke={accent} strokeWidth="1.4" />
+          {/* Interlocking gold rings */}
+          <circle cx="82" cy="100" r="30" stroke={accent} strokeWidth="5.5" />
+          <circle cx="82" cy="100" r="24" stroke={ink} strokeOpacity="0.35" strokeWidth="1.2" />
+          <circle cx="118" cy="100" r="30" stroke={ink} strokeOpacity="0.92" strokeWidth="5.5" />
+          <circle cx="118" cy="100" r="24" stroke={accent} strokeOpacity="0.45" strokeWidth="1.2" />
+          {/* Delicate laurel sprigs below */}
+          <ellipse cx="76" cy="144" rx="14" ry="5" transform="rotate(-18 76 144)" fill={accent} fillOpacity="0.85" />
+          <ellipse cx="124" cy="144" rx="14" ry="5" transform="rotate(18 124 144)" fill={accent} fillOpacity="0.85" />
+          <circle cx="100" cy="148" r="4" fill={ink} />
+          <circle cx="44" cy="64" r="2.5" fill={accent} />
+          <circle cx="156" cy="64" r="2.5" fill={ink} />
+        </svg>
+      );
+
+    case 'sunrise-smile':
+      return (
+        <svg viewBox="0 0 200 180" fill="none" className={className} aria-hidden="true">
+          <circle cx="100" cy="82" r="52" fill={accent} fillOpacity="0.14" />
+          <circle cx="100" cy="82" r="34" fill={accent} />
+          {[-60, -30, 0, 30, 60].map((deg) => {
+            const rad = ((deg - 90) * Math.PI) / 180;
+            return (
+              <line
+                key={deg}
+                x1={100 + Math.cos(rad) * 41}
+                y1={82 + Math.sin(rad) * 41}
+                x2={100 + Math.cos(rad) * 56}
+                y2={82 + Math.sin(rad) * 56}
+                stroke={accent}
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+            );
+          })}
+          {/* Gentle morning clouds */}
+          <rect x="34" y="96" width="44" height="14" rx="7" fill={ink} fillOpacity="0.86" />
+          <circle cx="52" cy="95" r="9" fill={ink} fillOpacity="0.86" />
+          <rect x="122" y="102" width="46" height="14" rx="7" fill={ink} fillOpacity="0.82" />
+          <circle cx="144" cy="100" r="10" fill={ink} fillOpacity="0.82" />
+          {/* Rolling horizon */}
+          <path d="M18 142 Q64 114 112 138 T184 134 V166 H18 Z" fill={ink} fillOpacity="0.2" />
+          <path d="M18 152 Q76 128 130 148 T184 146 V166 H18 Z" fill={ink} fillOpacity="0.36" />
+          <path d="M154 40 L156.5 46 L162.5 48.5 L156.5 51 L154 57 L151.5 51 L145.5 48.5 L151.5 46 Z" fill={ink} />
+        </svg>
+      );
+
+    case 'family-embrace':
+      return (
+        <svg viewBox="0 0 200 180" fill="none" className={className} aria-hidden="true">
+          <circle cx="100" cy="90" r="56" stroke={accent} strokeOpacity="0.26" strokeDasharray="4 4" />
+          <circle cx="100" cy="90" r="44" fill={ink} fillOpacity="0.08" stroke={accent} strokeWidth="2" />
+          {/* Protective laurel arcs */}
+          <path d="M92 142 C60 128 54 84 72 56" stroke={ink} strokeWidth="2.8" strokeLinecap="round" />
+          <path d="M108 142 C140 128 146 84 128 56" stroke={ink} strokeWidth="2.8" strokeLinecap="round" />
+          <ellipse cx="64" cy="96" rx="10" ry="4.5" transform="rotate(-24 64 96)" fill={ink} fillOpacity="0.85" />
+          <ellipse cx="136" cy="96" rx="10" ry="4.5" transform="rotate(24 136 96)" fill={ink} fillOpacity="0.85" />
+          {/* Central warm heart */}
+          <path
+            d="M100 120 C100 120 72 100 72 82 C72 72 80 65 88 65 C94 65 99 69 100 74 C101 69 106 65 112 65 C120 65 128 72 128 82 C128 100 100 120 100 120 Z"
+            fill={accent}
+          />
+          <path d="M100 30 L103 38 L111 41 L103 44 L100 52 L97 44 L89 41 L97 38 Z" fill={accent} />
+          <circle cx="100" cy="144" r="5" fill={accent} />
+        </svg>
+      );
+
+    case 'rose-crest':
+      return (
+        <svg viewBox="0 0 200 180" fill="none" className={className} aria-hidden="true">
+          <circle cx="100" cy="84" r="52" stroke={accent} strokeOpacity="0.22" strokeWidth="1.5" />
+          {/* Stem & leaves */}
+          <path d="M100 100 V156" stroke={ink} strokeWidth="3" strokeLinecap="round" />
+          <ellipse cx="80" cy="132" rx="16" ry="7" transform="rotate(-32 80 132)" fill={ink} fillOpacity="0.34" stroke={accent} strokeWidth="1.6" />
+          <ellipse cx="120" cy="126" rx="16" ry="7" transform="rotate(32 120 126)" fill={ink} fillOpacity="0.34" stroke={accent} strokeWidth="1.6" />
+          {/* Layered rose blossom */}
+          <circle cx="100" cy="74" r="30" fill={accent} fillOpacity="0.24" />
+          <path d="M72 72 C72 52 128 52 128 72 C128 96 114 106 100 106 C86 106 72 96 72 72 Z" fill={accent} />
+          <path d="M80 72 C80 58 120 58 120 72 C120 88 110 96 100 96 C90 96 80 88 80 72 Z" fill={ink} fillOpacity="0.88" />
+          <path d="M88 70 C88 62 112 62 112 72 C112 81 106 86 100 86 C94 86 88 81 88 70 Z" fill={accent} />
+          <circle cx="100" cy="72" r="5.5" fill={ink} />
+          {/* Twin heart accents */}
+          <circle cx="48" cy="60" r="3" fill={accent} />
+          <circle cx="152" cy="60" r="3" fill={ink} />
+          <path d="M150 96 L152.5 102 L158.5 104.5 L152.5 107 L150 113 L147.5 107 L141.5 104.5 L147.5 102 Z" fill={accent} />
+        </svg>
+      );
   }
 }

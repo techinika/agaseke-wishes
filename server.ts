@@ -529,7 +529,12 @@ async function startServer() {
             );
         }
       } else {
-        const seo = getSeoForPath(cleanPath);
+        const searchPart = url.includes('?') ? url.slice(url.indexOf('?')) : '';
+        const seo = getSeoForPath(cleanPath, searchPart);
+        if (seo.isNotFound) {
+          res.status(404);
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
         const pageTitle = escapeHtmlAttr(seo.title);
         const pageDesc = escapeHtmlAttr(seo.description);
         const pageUrl = escapeHtmlAttr(`${origin}${seo.canonicalPath}`);

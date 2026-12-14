@@ -12,7 +12,7 @@ import {
   updateDoc,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import { Copy, Download, Eye, EyeOff, ExternalLink, RefreshCw, Search, ShieldAlert, Trash2 } from 'lucide-react';
+import { Check, Copy, Download, Eye, EyeOff, ExternalLink, RefreshCw, Search, ShieldAlert, Trash2 } from 'lucide-react';
 import { APP_CONFIG } from '../config/app';
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -23,7 +23,7 @@ import {
   tryFetchJson,
   updateCardReportStatus,
 } from '../lib/cardsApi';
-import { getPublicCardUrl } from '../lib/share';
+import { copyTextToClipboard, getPublicCardUrl } from '../lib/share';
 import { TEMPLATES } from '../templates/data';
 import type { AdminAuditEntry, CardRecord, CardReportRecord, CardTelemetry, DailyMetricPoint } from '../types/card';
 
@@ -110,8 +110,10 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
   const [sortKey, setSortKey] = useState<SortKey>('createdAt');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
-  // Reveal message modal
+  // Reveal message modal & UI feedback
   const [revealedCard, setRevealedCard] = useState<CardRecord | null>(null);
+  const [copiedCardId, setCopiedCardId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadAdminData = useCallback(
     async (isBackgroundRefresh = false) => {
@@ -121,6 +123,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
       } else {
         setLoading(true);
       }
+      setActionError(null);
       try {
         const [cardsSnap, usersSnap, loadedReports] = await Promise.all([
           getDocs(query(collection(db, APP_CONFIG.collections.cards), orderBy('createdAt', 'desc'), limit(100))).catch(
@@ -133,9 +136,22 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
         setReports(loadedReports);
         const openReportedIds = new Set(loadedReports.filter((r) => r.status === 'open').map((r) => r.cardId));
 
+        const emailByUid = new Map<string, string>();
+        if (usersSnap) {
+          for (const d of usersSnap.docs) {
+            const em = d.data()?.email;
+            if (typeof em === 'string' && em) {
+              emailByUid.set(d.id, em);
+            }
+          }
+        }
+
         const loadedCards = cardsSnap.docs
           .map((d) => {
             const c = docToCardRecord(d.id, d.data() as Record<string, unknown>);
+            if (!c.ownerEmail && emailByUid.has(c.ownerUid)) {
+              c.ownerEmail = emailByUid.get(c.ownerUid);
+            }
             if (openReportedIds.has(c.id)) {
               c.flags = { ...c.flags, reported: true };
             }
@@ -235,13 +251,26 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
     }
   }, [authReady, isAdmin, loadAdminData]);
 
+  useEffect(() => {
+    if (!revealedCard) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRevealedCard(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [revealedCard]);
+
   const loadNextPage = async () => {
     if (!lastDoc) return;
     const snap = await getDocs(
       query(collection(db, APP_CONFIG.collections.cards), orderBy('createdAt', 'desc'), startAfter(lastDoc), limit(50))
     );
+    const emailByUid = new Map(senderUsers.map((u) => [u.uid, u.email]));
     const nextCards = snap.docs.map((d) => {
       const c = docToCardRecord(d.id, d.data() as Record<string, unknown>);
+      if (!c.ownerEmail && emailByUid.has(c.ownerUid)) {
+        c.ownerEmail = emailByUid.get(c.ownerUid);
+      }
       const t = telemetryMap[c.id];
       if (t) {
         c.viewCount = Math.max(c.viewCount, t.viewCount);
@@ -269,12 +298,18 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
     }
     if (timeRange === '7d') return now - 7 * 86400000;
     if (timeRange === '30d') return now - 30 * 86400000;
-    if (timeRange === 'custom' && customStart) return new Date(customStart).getTime();
+    if (timeRange === 'custom' && customStart) {
+      const ms = new Date(`${customStart}T00:00:00`).getTime();
+      return Number.isNaN(ms) ? 0 : ms;
+    }
     return new Date('2026-11-01T00:00:00Z').getTime();
   }, [timeRange, customStart]);
 
   const rangeEndMs = useMemo(() => {
-    if (timeRange === 'custom' && customEnd) return new Date(`${customEnd}T23:59:59Z`).getTime();
+    if (timeRange === 'custom' && customEnd) {
+      const ms = new Date(`${customEnd}T23:59:59`).getTime();
+      return Number.isNaN(ms) ? Date.now() + 86400000 : ms;
+    }
     return Date.now() + 86400000;
   }, [timeRange, customEnd]);
 
@@ -372,6 +407,23 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
     };
   }, [filteredCards]);
 
+  const senderUsersWithStats = useMemo(() => {
+    const openedByUid = new Map<string, number>();
+    const totalOpensByUid = new Map<string, number>();
+    for (const c of cards) {
+      if (c.status === 'deleted') continue;
+      if (c.viewCount > 0) {
+        openedByUid.set(c.ownerUid, (openedByUid.get(c.ownerUid) || 0) + 1);
+        totalOpensByUid.set(c.ownerUid, (totalOpensByUid.get(c.ownerUid) || 0) + c.viewCount);
+      }
+    }
+    return senderUsers.map((u) => ({
+      ...u,
+      cardsOpened: openedByUid.get(u.uid) ?? u.cardsOpened,
+      totalOpens: totalOpensByUid.get(u.uid) ?? u.totalOpens,
+    }));
+  }, [senderUsers, cards]);
+
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -413,21 +465,30 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
       return;
     }
 
+    setActionError(null);
     if (action === 'hide_card' || action === 'unhide_card') {
       const hidden = action === 'hide_card';
-      await updateDoc(doc(db, APP_CONFIG.collections.cards, card.id), {
-        'flags.hidden': hidden,
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
-      setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, flags: { ...c.flags, hidden } } : c)));
+      try {
+        await updateDoc(doc(db, APP_CONFIG.collections.cards, card.id), {
+          'flags.hidden': hidden,
+          updatedAt: serverTimestamp(),
+        });
+        setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, flags: { ...c.flags, hidden } } : c)));
+      } catch {
+        setActionError('Could not update card visibility in Firestore.');
+      }
     }
 
     if (action === 'delete_card') {
-      await updateDoc(doc(db, APP_CONFIG.collections.cards, card.id), {
-        status: 'deleted',
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
-      setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, status: 'deleted' } : c)));
+      try {
+        await updateDoc(doc(db, APP_CONFIG.collections.cards, card.id), {
+          status: 'deleted',
+          updatedAt: serverTimestamp(),
+        });
+        setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, status: 'deleted' } : c)));
+      } catch {
+        setActionError('Could not delete card in Firestore.');
+      }
     }
   };
 
@@ -472,7 +533,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
 
   const handleExportUsersCsv = () => {
     const header = ['Name', 'Email', 'Cards Created', 'Cards Opened', 'Total Opens', 'Last Active'];
-    const rows = senderUsers.map((u) => [
+    const rows = senderUsersWithStats.map((u) => [
       u.displayName,
       u.email,
       String(u.cardsCreated),
@@ -647,6 +708,12 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
         </button>
       </div>
 
+      {actionError && (
+        <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-4 py-3 text-xs text-red-700 dark:text-red-300">
+          {actionError}
+        </div>
+      )}
+
       {loading ? (
         <div className="h-64 rounded-2xl bg-black/5 dark:bg-white/5 animate-pulse" />
       ) : (
@@ -768,9 +835,9 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                   className="min-h-[40px] px-3 py-1.5 rounded-xl border border-black/10 dark:border-white/15 bg-white dark:bg-zinc-950 text-xs"
                 >
                   <option value="all">All occasions</option>
-                  {['wishes', 'friend', 'love', 'thanks', 'family', 'team', 'peace'].map((o) => (
+                  {['wishes', 'birthday', 'wedding', 'friend', 'love', 'thanks', 'family', 'team', 'peace'].map((o) => (
                     <option key={o} value={o}>
-                      {o === 'wishes' ? 'best wishes' : o}
+                      {o === 'wishes' ? 'best wishes' : o === 'wedding' ? 'wedding day' : o}
                     </option>
                   ))}
                 </select>
@@ -879,11 +946,21 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => navigator.clipboard.writeText(pubUrl)}
+                                onClick={() => {
+                                  void copyTextToClipboard(pubUrl).then((ok) => {
+                                    if (!ok) return;
+                                    setCopiedCardId(c.id);
+                                    window.setTimeout(() => setCopiedCardId((cur) => (cur === c.id ? null : cur)), 1800);
+                                  });
+                                }}
                                 title="Copy public link"
                                 className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
                               >
-                                <Copy className="w-3.5 h-3.5" />
+                                {copiedCardId === c.id ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
                               </button>
                               <a
                                 href={pubUrl}
@@ -1032,7 +1109,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {senderUsers.map((u) => (
+                    {senderUsersWithStats.map((u) => (
                       <tr key={u.uid} className="border-b border-black/5 dark:border-white/5">
                         <td className="p-3 font-medium">{u.displayName}</td>
                         <td className="p-3">{u.email}</td>
@@ -1089,6 +1166,9 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
       {/* Reveal Reported Message Modal */}
       {revealedCard && (
         <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRevealedCard(null);
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
           role="dialog"
           aria-modal="true"

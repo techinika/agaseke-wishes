@@ -129,8 +129,9 @@ export function ParticleCanvas({
 
     const colors = getColorsForKind(kind, palette);
     const { w: initW, h: initH } = dimsRef.current;
+    const activeBursts = particlesRef.current.filter((p) => p.isBurst);
 
-    particlesRef.current = Array.from({ length: count }, (_, i) => {
+    const ambient = Array.from({ length: count }, (_, i) => {
       const rising = kind === 'rising-stars' || kind === 'sun-motes';
       const speedScale = contained ? 0.72 : 1;
       return {
@@ -155,6 +156,7 @@ export function ParticleCanvas({
         color: colors[i % colors.length],
       };
     });
+    particlesRef.current = [...ambient, ...activeBursts];
 
     const spawnPointerTrail = (clientX: number, clientY: number) => {
       if (contained) return;

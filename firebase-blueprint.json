@@ -36,7 +36,7 @@
         },
         "occasion": {
           "type": "string",
-          "enum": ["wishes", "friend", "love", "thanks", "family", "team", "peace"]
+          "enum": ["wishes", "birthday", "wedding", "friend", "love", "thanks", "family", "team", "peace"]
         },
         "toName": {
           "type": "string",

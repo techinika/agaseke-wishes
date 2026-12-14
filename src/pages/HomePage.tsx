@@ -169,6 +169,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
                       ? 'Say thank you'
                       : tpl.occasion === 'wishes'
                       ? 'Best wishes'
+                      : tpl.occasion === 'wedding'
+                      ? 'Wedding day'
                       : tpl.occasion}{' '}
                     · {tpl.locale.toUpperCase()}
                   </p>
