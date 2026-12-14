@@ -3,6 +3,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   query,
   serverTimestamp,
@@ -16,25 +17,95 @@ import type { User } from 'firebase/auth';
 import { APP_CONFIG } from '../config/app';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { generateCardId } from './ids';
-import { validateAndSanitizeCard } from './sanitize';
+import { sanitizePlainText, validateAndSanitizeCard } from './sanitize';
 import { getTemplateById } from '../templates/data';
-import type { CardRecord, CardTelemetry, GuestDraft, ParticleKind, SentChannel } from '../types/card';
+import type {
+  CardRecord,
+  CardReportRecord,
+  CardTelemetry,
+  GuestDraft,
+  ParticleKind,
+  SentChannel,
+} from '../types/card';
+
+let cachedApiAvailable: boolean | null = null;
+
+export function isApiBackendAvailable(): boolean | null {
+  return cachedApiAvailable;
+}
 
 export async function tryFetchJson<T>(
   url: string,
   init?: RequestInit
 ): Promise<{ available: true; ok: boolean; status: number; data: T } | { available: false }> {
+  if (cachedApiAvailable === false) {
+    return { available: false };
+  }
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 2500);
   try {
-    const res = await fetch(url, init);
+    const res = await fetch(url, { ...init, signal: controller.signal });
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
+      cachedApiAvailable = false;
       return { available: false };
     }
+    cachedApiAvailable = true;
     const data = (await res.json()) as T;
     return { available: true, ok: res.ok, status: res.status, data };
   } catch {
     return { available: false };
+  } finally {
+    window.clearTimeout(timeoutId);
   }
+}
+
+export async function syncUserProfileAndAdmin(user: User): Promise<boolean> {
+  const userRef = doc(db, APP_CONFIG.collections.users, user.uid);
+  const displayName = (user.displayName || user.email?.split('@')[0] || 'User').slice(0, 80);
+  const email = (user.email || '').slice(0, 160);
+
+  const [tokenResult, existingSnap] = await Promise.all([
+    user.getIdTokenResult().catch(() => null),
+    getDoc(userRef).catch(() => null),
+  ]);
+
+  const isAdmin =
+    tokenResult?.claims?.role === 'superadmin' ||
+    Boolean(existingSnap?.exists() && existingSnap.data()?.isAdmin === true);
+
+  if (user.emailVerified && email && existingSnap) {
+    if (!existingSnap.exists()) {
+      await setDoc(userRef, {
+        uid: user.uid,
+        displayName,
+        email,
+        cardsCreated: 0,
+        isAdmin: false,
+        createdAt: serverTimestamp(),
+        lastActiveAt: serverTimestamp(),
+      }).catch(() => {});
+    } else {
+      const data = existingSnap.data();
+      const lastActiveMs =
+        data.lastActiveAt && typeof data.lastActiveAt.toDate === 'function'
+          ? data.lastActiveAt.toDate().getTime()
+          : 0;
+      const needsUpdate =
+        data.displayName !== displayName ||
+        data.email !== email ||
+        Date.now() - lastActiveMs > 5 * 60 * 1000;
+      if (needsUpdate) {
+        void updateDoc(userRef, {
+          displayName,
+          email,
+          lastActiveAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    }
+  }
+
+  return isAdmin;
 }
 
 export async function checkUserIsAdmin(uid: string): Promise<boolean> {
@@ -48,34 +119,7 @@ export async function checkUserIsAdmin(uid: string): Promise<boolean> {
 }
 
 export async function ensureUserProfile(user: User): Promise<void> {
-  if (!user.emailVerified) return;
-  const userRef = doc(db, APP_CONFIG.collections.users, user.uid);
-  const displayName = (user.displayName || user.email?.split('@')[0] || 'User').slice(0, 80);
-  const email = (user.email || '').slice(0, 160);
-  if (!email) return;
-
-  try {
-    const existing = await getDoc(userRef);
-    if (!existing.exists()) {
-      await setDoc(userRef, {
-        uid: user.uid,
-        displayName,
-        email,
-        cardsCreated: 0,
-        isAdmin: false,
-        createdAt: serverTimestamp(),
-        lastActiveAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(userRef, {
-        displayName,
-        email,
-        lastActiveAt: serverTimestamp(),
-      });
-    }
-  } catch {
-    // Non-fatal if user lacks verified token or offline
-  }
+  await syncUserProfileAndAdmin(user);
 }
 
 function tsToIso(value: unknown): string | null {
@@ -266,17 +310,19 @@ export async function createCardFromDraft(
     handleFirestoreError(error, OperationType.WRITE, `${APP_CONFIG.collections.users}/${user.uid}`);
   }
 
-  fetch('/api/cards/created', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      cardId,
-      templateId: template.id,
-      occasion: template.occasion,
-      ownerName,
-      ownerEmail,
-    }),
-  }).catch(() => {});
+  if (cachedApiAvailable !== false) {
+    fetch('/api/cards/created', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        cardId,
+        templateId: template.id,
+        occasion: template.occasion,
+        ownerName,
+        ownerEmail,
+      }),
+    }).catch(() => {});
+  }
 
   const nowIso = new Date().toISOString();
   return {
@@ -409,15 +455,17 @@ export async function recordCardSent(cardId: string, channel: SentChannel): Prom
     handleFirestoreError(error, OperationType.UPDATE, `${APP_CONFIG.collections.cards}/${cardId}`);
   }
 
-  try {
-    const headers = await authHeaders();
-    await fetch(`/api/cards/${encodeURIComponent(cardId)}/sent`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ channel }),
-    });
-  } catch {
-    // Non-fatal
+  if (cachedApiAvailable !== false) {
+    try {
+      const headers = await authHeaders();
+      await fetch(`/api/cards/${encodeURIComponent(cardId)}/sent`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ channel }),
+      });
+    } catch {
+      // Non-fatal
+    }
   }
 }
 
@@ -518,23 +566,95 @@ export async function fetchMyCards(): Promise<CardRecord[]> {
 }
 
 export async function fetchPublicCard(cardId: string): Promise<CardRecord | null> {
+  try {
+    const snap = await getDoc(doc(db, APP_CONFIG.collections.cards, cardId));
+    if (snap.exists()) {
+      const card = docToCardRecord(snap.id, snap.data() as Record<string, unknown>);
+      if (card.status !== 'ready' || card.flags.hidden) return null;
+      return card;
+    }
+  } catch {
+    // Fall back to optional backend route if direct Firestore read fails
+  }
+
   const apiRes = await tryFetchJson<{ ok?: boolean; card?: CardRecord }>(
     `/api/cards/${encodeURIComponent(cardId)}/public`
   );
-  if (apiRes.available) {
-    if (apiRes.ok && apiRes.data.card) {
-      return apiRes.data.card;
+  if (apiRes.available && apiRes.ok && apiRes.data.card) {
+    return apiRes.data.card;
+  }
+  return null;
+}
+
+export async function recordPublicCardOpen(cardId: string, hasFirstViewed: boolean): Promise<void> {
+  const cardRef = doc(db, APP_CONFIG.collections.cards, cardId);
+  try {
+    await updateDoc(cardRef, {
+      viewCount: increment(1),
+      lastViewedAt: serverTimestamp(),
+      ...(hasFirstViewed ? {} : { firstViewedAt: serverTimestamp() }),
+    });
+  } catch {
+    if (!hasFirstViewed) {
+      try {
+        await updateDoc(cardRef, {
+          viewCount: increment(1),
+          lastViewedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-fatal telemetry failure
+      }
     }
-    if (apiRes.status === 404) return null;
   }
 
-  try {
-    const snap = await getDoc(doc(db, APP_CONFIG.collections.cards, cardId));
-    if (!snap.exists()) return null;
-    const card = docToCardRecord(snap.id, snap.data() as Record<string, unknown>);
-    if (card.status !== 'ready' || card.flags.hidden) return null;
-    return card;
-  } catch {
-    return null;
+  if (cachedApiAvailable !== false) {
+    void tryFetchJson(`/api/cards/${encodeURIComponent(cardId)}/open`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isOwner: false }),
+    });
   }
+}
+
+export async function submitCardReport(cardId: string, reason: string): Promise<void> {
+  const cleanReason = sanitizePlainText(reason || 'Reported by recipient', 240, false) || 'Reported by recipient';
+
+  const reportRef = doc(collection(db, APP_CONFIG.collections.reports));
+  await setDoc(reportRef, {
+    cardId,
+    reason: cleanReason,
+    status: 'open',
+    createdAt: serverTimestamp(),
+  });
+
+  if (cachedApiAvailable !== false) {
+    fetch(`/api/cards/${encodeURIComponent(cardId)}/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: cleanReason }),
+    }).catch(() => {});
+  }
+}
+
+export async function fetchCardReports(): Promise<CardReportRecord[]> {
+  const snap = await getDocs(query(collection(db, APP_CONFIG.collections.reports), limit(100)));
+  return snap.docs
+    .map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        id: d.id,
+        cardId: String(data.cardId || ''),
+        reason: String(data.reason || ''),
+        status: (data.status as CardReportRecord['status']) || 'open',
+        createdAt: tsToIso(data.createdAt) || new Date().toISOString(),
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+export async function updateCardReportStatus(
+  reportId: string,
+  status: 'open' | 'reviewed' | 'dismissed'
+): Promise<void> {
+  await updateDoc(doc(db, APP_CONFIG.collections.reports, reportId), { status });
 }

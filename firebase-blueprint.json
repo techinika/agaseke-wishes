@@ -162,6 +162,33 @@
         }
       },
       "required": ["uid", "displayName", "email", "cardsCreated", "isAdmin", "createdAt", "lastActiveAt"]
+    },
+    "WishesReport": {
+      "title": "WishesReport",
+      "description": "Abuse report submitted by a card recipient for admin review.",
+      "type": "object",
+      "properties": {
+        "cardId": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 12,
+          "pattern": "^[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz]+$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "reviewed", "dismissed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["cardId", "reason", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -172,6 +199,10 @@
     "/wishes_users/{uid}": {
       "schema": { "$ref": "#/entities/WishesUserProfile" },
       "description": "Authenticated sender profiles with isAdmin role boolean."
+    },
+    "/wishes_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/WishesReport" },
+      "description": "Recipient abuse reports readable and moderated exclusively by admins."
     }
   }
 }

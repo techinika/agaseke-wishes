@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Flag, PartyPopper, Volume2, VolumeX, Wand2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Flag, PartyPopper, Volume2, VolumeX, Wand2 } from 'lucide-react';
 import type { CardTemplate, ParticleKind } from '../types/card';
 import {
   playCardRevealFanfare,
@@ -54,6 +54,8 @@ export function EnvelopeCardExperience({
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [burstKey, setBurstKey] = useState(0);
+  const [pointerActive, setPointerActive] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const openedRef = useRef(false);
 
   const palette = useMemo(
@@ -151,18 +153,38 @@ export function EnvelopeCardExperience({
     setLiveAnnouncement('Card opened');
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const updatePointerEffects = (clientX: number, clientY: number) => {
     if (reducedMotion) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width - 0.5;
-    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const xPct = Math.max(0, Math.min(100, ((clientX - rect.left) / Math.max(rect.width, 1)) * 100));
+    const yPct = Math.max(0, Math.min(100, ((clientY - rect.top) / Math.max(rect.height, 1)) * 100));
+    el.style.setProperty('--ptr-x', `${xPct.toFixed(2)}%`);
+    el.style.setProperty('--ptr-y', `${yPct.toFixed(2)}%`);
+    if (!pointerActive) setPointerActive(true);
+
+    const nx = xPct / 100 - 0.5;
+    const ny = yPct / 100 - 0.5;
     setTilt({
-      rx: Math.max(-7, Math.min(7, -ny * 10)),
-      ry: Math.max(-7, Math.min(7, nx * 10)),
+      rx: Math.max(-8, Math.min(8, -ny * 13)),
+      ry: Math.max(-8, Math.min(8, nx * 13)),
     });
   };
 
-  const resetTilt = () => setTilt({ rx: 0, ry: 0 });
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    updatePointerEffects(e.clientX, e.clientY);
+  };
+
+  const handleStageTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t = e.touches[0];
+    if (t) updatePointerEffects(t.clientX, t.clientY);
+  };
+
+  const resetTilt = () => {
+    setPointerActive(false);
+    setTilt({ rx: 0, ry: 0 });
+  };
 
   const fromFirstName = useMemo(() => {
     return fromName.trim().split(/\s+/)[0] || '';
@@ -174,12 +196,30 @@ export function EnvelopeCardExperience({
 
   return (
     <div
+      ref={stageRef}
+      onPointerMove={handleStagePointerMove}
+      onPointerDown={handleStagePointerMove}
+      onTouchMove={handleStageTouchMove}
+      onPointerLeave={resetTilt}
+      onTouchEnd={resetTilt}
       className="relative min-h-screen w-full overflow-x-hidden flex flex-col items-center justify-between px-4 py-5 select-none"
       style={{
         background: `radial-gradient(circle at 50% 25%, ${palette.bg2} 0%, ${palette.bg1} 100%)`,
         color: palette.ink,
       }}
     >
+      {/* Interactive spotlight glow following mouse pointer or reading finger */}
+      {!reducedMotion && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-300"
+          style={{
+            opacity: pointerActive ? 1 : 0,
+            background: `radial-gradient(360px circle at var(--ptr-x, 50%) var(--ptr-y, 50%), ${palette.accent}2E 0%, transparent 72%)`,
+          }}
+        />
+      )}
+
       <ParticleCanvas
         kind={particleKind}
         palette={palette}
@@ -242,9 +282,12 @@ export function EnvelopeCardExperience({
                 stage === 'envelope' ? 'animate-float-slow cursor-pointer' : 'pointer-events-none'
               }`}
               style={{
-                transform: stage === 'opening-envelope' ? 'translateY(36px) scale(0.96)' : 'translateY(0)',
+                transform:
+                  stage === 'opening-envelope'
+                    ? 'translateY(36px) scale(0.96)'
+                    : `rotateX(${tilt.rx * 0.7}deg) rotateY(${tilt.ry * 0.7}deg)`,
                 opacity: stage === 'opening-envelope' ? 0.15 : 1,
-                transition: 'transform 700ms cubic-bezier(0.16, 1, 0.3, 1), opacity 700ms ease',
+                transition: 'transform 220ms ease-out, opacity 700ms ease',
               }}
               aria-label={`Open card envelope for ${toName}`}
             >
@@ -313,16 +356,12 @@ export function EnvelopeCardExperience({
         )}
 
         {(stage === 'cover' || stage === 'inside' || stage === 'back') && (
-          <div
-            className="relative w-full max-w-[340px] aspect-[3/4] perspective-stage"
-            onPointerMove={handlePointerMove}
-            onPointerLeave={resetTilt}
-          >
+          <div className="relative w-full max-w-[340px] aspect-[3/4] perspective-stage">
             <div
               className="relative w-full h-full preserve-3d"
               style={{
                 transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
-                transition: 'transform 180ms ease-out',
+                transition: 'transform 160ms ease-out',
                 boxShadow: `${-tilt.ry * 1.5}px ${18 + tilt.rx * 1.5}px 44px rgba(0, 0, 0, 0.42)`,
               }}
             >
@@ -351,6 +390,22 @@ export function EnvelopeCardExperience({
                   }}
                 >
                   <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (soundEnabled) playPageTurnChime();
+                          setStage('cover');
+                          setLiveAnnouncement('Returned to card cover');
+                        }}
+                        className="min-h-[32px] -ml-1.5 px-2 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-900 hover:bg-black/5 transition-colors"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>Cover</span>
+                      </button>
+                    </div>
+
                     <p
                       className="text-3xl leading-snug"
                       style={{ fontFamily: 'var(--font-script)', color: palette.bg1 }}

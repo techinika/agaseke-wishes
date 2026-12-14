@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Copy, ExternalLink, MailOpen, PenLine, Send, Trash2, Wand2 } from 'lucide-react';
+import { CheckCircle2, Clock, Copy, ExternalLink, MailOpen, PenLine, RefreshCw, Send, Trash2, Wand2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { fetchMyCards, softDeleteCard } from '../lib/cardsApi';
 import { getPublicCardUrl } from '../lib/share';
@@ -113,20 +113,40 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
     );
   }
 
+  const totalOpens = cards.reduce((sum, c) => sum + c.viewCount, 0);
+  const openedCardsCount = cards.filter((c) => c.viewCount > 0).length;
+
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">My cards</h1>
+          {cards.length > 0 && (
+            <p className="mt-1 text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 tabular-nums">
+              {cards.length} {cards.length === 1 ? 'card' : 'cards'} · {openedCardsCount} opened · {totalOpens}{' '}
+              {totalOpens === 1 ? 'total open' : 'total opens'}
+            </p>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('/new')}
-          className="min-h-[44px] px-4 py-2 rounded-xl btn-festive text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-        >
-          <Wand2 className="w-4 h-4" />
-          <span>Make a card</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={load}
+            disabled={loading}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl btn-festive-outline text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('/new')}
+            className="min-h-[44px] px-4 py-2 rounded-xl btn-festive text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Wand2 className="w-4 h-4" />
+            <span>Make a card</span>
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -157,8 +177,12 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
             const palette = resolvePalette(tpl, card.customPaletteKey);
             const isOpened = card.viewCount > 0;
             const channelText = card.sentVia
-              ? `Sent via ${card.sentVia === 'whatsapp' ? 'WhatsApp' : card.sentVia === 'email' ? 'Email' : 'Link copy'} (opened)`
-              : 'Not sent yet';
+              ? card.sentVia === 'whatsapp'
+                ? 'Shared via WhatsApp'
+                : card.sentVia === 'email'
+                ? 'Shared via Email'
+                : 'Link copied'
+              : 'Not shared yet';
 
             return (
               <div
@@ -181,12 +205,16 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
                       <h2 className="text-lg font-bold truncate">To {card.toName}</h2>
 
                       <span
-                        className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                        className={`inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums ${
                           isOpened ? 'text-emerald-700 dark:text-emerald-400' : 'text-zinc-600 dark:text-zinc-400'
                         }`}
                       >
                         {isOpened ? <CheckCircle2 className="w-4 h-4" /> : <Clock className="w-4 h-4" />}
-                        <span>{isOpened ? `Opened (${card.viewCount})` : 'Not opened yet'}</span>
+                        <span>
+                          {isOpened
+                            ? `Opened ${card.viewCount} ${card.viewCount === 1 ? 'time' : 'times'}`
+                            : 'Not opened yet (0)'}
+                        </span>
                       </span>
                     </div>
 
@@ -200,7 +228,8 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
 
                     {isOpened && (
                       <p className="mt-1.5 text-xs text-zinc-600 dark:text-zinc-400 tabular-nums">
-                        First opened: {formatDateTime(card.firstViewedAt)} · Last opened: {formatDateTime(card.lastViewedAt)}
+                        Opens: {card.viewCount} · First opened: {formatDateTime(card.firstViewedAt)} · Last opened:{' '}
+                        {formatDateTime(card.lastViewedAt)}
                       </p>
                     )}
                   </div>

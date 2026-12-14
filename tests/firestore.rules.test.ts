@@ -21,9 +21,11 @@ describe('Firestore security rules invariants', () => {
   it('uses wishes prefix on all collections and rule helper functions', () => {
     expect(content).toContain('match /wishes_cards/{cardId}');
     expect(content).toContain('match /wishes_users/{uid}');
+    expect(content).toContain('match /wishes_reports/{reportId}');
     expect(content).toContain('function wishesIsAdmin()');
     expect(content).toContain('function wishesIsValidCard(data)');
     expect(content).toContain('function wishesIsValidUserProfile(data)');
+    expect(content).toContain('function wishesIsValidReport(data)');
   });
 
   it('prevents unauthenticated or unverified writes, prevents isAdmin self-promotion, and blocks open list queries', () => {
@@ -32,6 +34,8 @@ describe('Firestore security rules invariants', () => {
     expect(content).toContain('wishesIsValidCard(wishesIncoming())');
     expect(content).toContain('wishesIncoming().viewCount == 0');
     expect(content).toContain('wishesIncoming().viewCount == wishesExisting().viewCount');
+    expect(content).toContain('function wishesIsPublicOpenUpdate()');
+    expect(content).toContain('wishesIncoming().viewCount == wishesExisting().viewCount + 1');
     expect(content).toContain('wishesIncoming().isAdmin == false');
     expect(content).toContain('wishesIncoming().isAdmin == wishesExisting().isAdmin');
     expect(content).toContain('allow list: if wishesIsVerified() && (');

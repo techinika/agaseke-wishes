@@ -16,7 +16,11 @@ export function SendSheet({ card, onClose, onSentRecorded, onOpenMyCards }: Send
   const [copied, setCopied] = useState(false);
   const [recordedLabel, setRecordedLabel] = useState<string | null>(
     card.sentVia
-      ? `Sent via ${card.sentVia === 'whatsapp' ? 'WhatsApp' : card.sentVia === 'email' ? 'Email' : 'Link copy'} (opened)`
+      ? card.sentVia === 'whatsapp'
+        ? 'Shared via WhatsApp'
+        : card.sentVia === 'email'
+        ? 'Shared via Email'
+        : 'Link copied'
       : null
   );
 
@@ -26,8 +30,8 @@ export function SendSheet({ card, onClose, onSentRecorded, onOpenMyCards }: Send
 
   const markChannel = async (channel: SentChannel) => {
     const labelMap: Record<SentChannel, string> = {
-      whatsapp: 'Sent via WhatsApp (opened)',
-      email: 'Sent via Email (opened)',
+      whatsapp: 'Shared via WhatsApp',
+      email: 'Shared via Email',
       copied: 'Link copied',
     };
     setRecordedLabel(labelMap[channel]);

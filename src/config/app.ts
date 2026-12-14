@@ -24,6 +24,7 @@ export const APP_CONFIG = {
   collections: {
     cards: 'wishes_cards',
     users: 'wishes_users',
+    reports: 'wishes_reports',
     test: 'wishes_test',
   },
   rateLimits: {

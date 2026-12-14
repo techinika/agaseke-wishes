@@ -20,6 +20,7 @@ interface Particle {
   spin: number;
   color: string;
   isBurst?: boolean;
+  isTrail?: boolean;
 }
 
 const CONFETTI_COLORS = ['#FFD400', '#FF3B4E', '#34D399', '#60A5FA', '#FFF6EC', '#F472B6'];
@@ -55,6 +56,15 @@ export function ParticleCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const particlesRef = useRef<Particle[]>([]);
   const dimsRef = useRef({ w: 320, h: 420 });
+  const pointerRef = useRef({
+    x: -999,
+    y: -999,
+    vx: 0,
+    vy: 0,
+    active: false,
+    lastSpawnX: -999,
+    lastSpawnY: -999,
+  });
 
   // Spawn an extra festive burst when the user opens the envelope or previews an effect
   useEffect(() => {
@@ -146,6 +156,51 @@ export function ParticleCanvas({
       };
     });
 
+    const spawnPointerTrail = (clientX: number, clientY: number) => {
+      if (contained) return;
+      const ptr = pointerRef.current;
+      const dx = clientX - ptr.x;
+      const dy = clientY - ptr.y;
+      ptr.vx = Math.max(-10, Math.min(10, dx * 0.25));
+      ptr.vy = Math.max(-10, Math.min(10, dy * 0.25));
+      ptr.x = clientX;
+      ptr.y = clientY;
+      ptr.active = true;
+
+      const dist = Math.hypot(clientX - ptr.lastSpawnX, clientY - ptr.lastSpawnY);
+      if (dist >= 14) {
+        ptr.lastSpawnX = clientX;
+        ptr.lastSpawnY = clientY;
+        const trailColor = colors[Math.floor(Math.random() * colors.length)];
+        const trailCount = dist > 40 ? 2 : 1;
+        const additions: Particle[] = Array.from({ length: trailCount }, () => ({
+          x: clientX + (Math.random() - 0.5) * 8,
+          y: clientY + (Math.random() - 0.5) * 8,
+          vx: ptr.vx * 0.22 + (Math.random() - 0.5) * 0.8,
+          vy: ptr.vy * 0.22 - 0.35 + (Math.random() - 0.5) * 0.8,
+          size: 2.2 + Math.random() * 2.2,
+          alpha: 0.85,
+          phase: Math.random() * Math.PI * 2,
+          spin: (Math.random() - 0.5) * 0.16,
+          color: trailColor,
+          isTrail: true,
+        }));
+        if (particlesRef.current.length < 75) {
+          particlesRef.current.push(...additions);
+        }
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => spawnPointerTrail(e.clientX, e.clientY);
+    const onPointerDown = (e: PointerEvent) => spawnPointerTrail(e.clientX, e.clientY);
+    const onTouchMove = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (touch) spawnPointerTrail(touch.clientX, touch.clientY);
+    };
+    const onPointerEnd = () => {
+      pointerRef.current.active = false;
+    };
+
     let last = performance.now();
     const tick = (now: number) => {
       if (paused) return;
@@ -153,6 +208,7 @@ export function ParticleCanvas({
       last = now;
 
       const { w, h } = dimsRef.current;
+      const ptr = pointerRef.current;
       ctx.clearRect(0, 0, w, h);
 
       const nextList: Particle[] = [];
@@ -163,11 +219,27 @@ export function ParticleCanvas({
           p.vx *= 0.985;
           p.alpha -= 0.014 * dt;
           if (p.alpha <= 0.02) continue;
+        } else if (p.isTrail) {
+          p.vx *= 0.96;
+          p.vy = p.vy * 0.96 + 0.02 * dt;
+          p.alpha -= 0.024 * dt;
+          if (p.alpha <= 0.02) continue;
+        } else if (!contained && ptr.active) {
+          // Gentle magnetic drift toward/around active cursor or reading finger
+          const dx = ptr.x - p.x;
+          const dy = ptr.y - p.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 12 && dist < 150) {
+            const pull = ((150 - dist) / 150) * 0.08 * dt;
+            p.x += (dx / dist) * pull * 4 + ptr.vx * pull * 0.6;
+            p.y += (dy / dist) * pull * 4 + ptr.vy * pull * 0.6;
+          }
         }
+
         p.x += (p.vx + Math.sin(p.phase) * 0.3) * dt;
         p.y += p.vy * dt;
 
-        if (!p.isBurst) {
+        if (!p.isBurst && !p.isTrail) {
           if (p.y > h + 14) p.y = -14;
           if (p.y < -14) p.y = h + 14;
           if (p.x > w + 14) p.x = -14;
@@ -175,7 +247,7 @@ export function ParticleCanvas({
         }
 
         const twinkle =
-          kind === 'gold-sparkles' || kind === 'fireworks' || kind === 'rising-stars'
+          kind === 'gold-sparkles' || kind === 'fireworks' || kind === 'rising-stars' || p.isTrail
             ? 0.45 + 0.55 * Math.abs(Math.sin(p.phase * 1.8))
             : 1;
 
@@ -193,7 +265,7 @@ export function ParticleCanvas({
           ctx.beginPath();
           ctx.ellipse(p.x, p.y, p.size * 1.35, p.size * 0.75, p.phase, 0, Math.PI * 2);
           ctx.fill();
-        } else if (kind === 'gold-sparkles' || kind === 'rising-stars') {
+        } else if (kind === 'gold-sparkles' || kind === 'rising-stars' || p.isTrail) {
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.phase * 0.7);
@@ -238,6 +310,13 @@ export function ParticleCanvas({
       ro.observe(canvas.parentElement);
     }
 
+    if (!contained) {
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerdown', onPointerDown, { passive: true });
+      window.addEventListener('touchmove', onTouchMove, { passive: true });
+      window.addEventListener('pointerup', onPointerEnd, { passive: true });
+      window.addEventListener('touchend', onPointerEnd, { passive: true });
+    }
     window.addEventListener('resize', resize);
     document.addEventListener('visibilitychange', onVis);
     if (!paused) {
@@ -247,6 +326,13 @@ export function ParticleCanvas({
     return () => {
       window.cancelAnimationFrame(animId);
       ro?.disconnect();
+      if (!contained) {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerdown', onPointerDown);
+        window.removeEventListener('touchmove', onTouchMove);
+        window.removeEventListener('pointerup', onPointerEnd);
+        window.removeEventListener('touchend', onPointerEnd);
+      }
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVis);
     };

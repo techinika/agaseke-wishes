@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   collection,
   doc,
-  documentId,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -12,17 +12,23 @@ import {
   updateDoc,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import { Copy, Download, Eye, EyeOff, ExternalLink, Search, ShieldAlert, Trash2 } from 'lucide-react';
+import { Copy, Download, Eye, EyeOff, ExternalLink, RefreshCw, Search, ShieldAlert, Trash2 } from 'lucide-react';
 import { APP_CONFIG } from '../config/app';
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { docToCardRecord, tryFetchJson } from '../lib/cardsApi';
+import {
+  docToCardRecord,
+  fetchCardReports,
+  isApiBackendAvailable,
+  tryFetchJson,
+  updateCardReportStatus,
+} from '../lib/cardsApi';
 import { getPublicCardUrl } from '../lib/share';
 import { TEMPLATES } from '../templates/data';
-import type { AdminAuditEntry, CardRecord, CardTelemetry, DailyMetricPoint } from '../types/card';
+import type { AdminAuditEntry, CardRecord, CardReportRecord, CardTelemetry, DailyMetricPoint } from '../types/card';
 
-type TimeRange = 'today' | '7d' | '30d' | 'season' | 'custom';
-type AdminTab = 'overview' | 'cards' | 'users' | 'audit';
+type TimeRange = 'all' | 'today' | '7d' | '30d' | 'season' | 'custom';
+type AdminTab = 'overview' | 'cards' | 'reports' | 'users' | 'audit';
 type SortKey =
   | 'createdAt'
   | 'id'
@@ -45,6 +51,7 @@ interface SenderUserRow {
   isAdmin: boolean;
   cardsCreated: number;
   cardsOpened: number;
+  totalOpens: number;
   lastActiveAt: string;
 }
 
@@ -77,7 +84,7 @@ function daysUntil(monthZeroIndexed: number, day: number): number {
 export function AdminPage({ onNavigate }: AdminPageProps) {
   const { user, authReady, isAdmin, getIdToken } = useAuth();
   const [tab, setTab] = useState<AdminTab>('overview');
-  const [timeRange, setTimeRange] = useState<TimeRange>('30d');
+  const [timeRange, setTimeRange] = useState<TimeRange>('all');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
 
@@ -85,11 +92,13 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
   const [lastDoc, setLastDoc] = useState<QueryDocumentSnapshot | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const [telemetryMap, setTelemetryMap] = useState<Record<string, CardTelemetry>>({});
   const [dailyMetrics, setDailyMetrics] = useState<DailyMetricPoint[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditEntry[]>([]);
   const [senderUsers, setSenderUsers] = useState<SenderUserRow[]>([]);
+  const [reports, setReports] = useState<CardReportRecord[]>([]);
 
   // Filters & sorting
   const [search, setSearch] = useState('');
@@ -104,93 +113,123 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
   // Reveal message modal
   const [revealedCard, setRevealedCard] = useState<CardRecord | null>(null);
 
-  const loadAdminData = useCallback(async () => {
-    if (!user || !isAdmin) return;
-    setLoading(true);
-    try {
-      const token = await getIdToken();
-      const [overviewRes, cardsSnap, usersSnap] = await Promise.all([
-        tryFetchJson<{
-          cards?: Record<string, CardTelemetry>;
-          daily?: DailyMetricPoint[];
-          audit?: AdminAuditEntry[];
-        }>('/api/admin/overview', {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-        getDocs(
-          query(collection(db, APP_CONFIG.collections.cards), orderBy('createdAt', 'desc'), orderBy(documentId()), limit(25))
-        ).catch(async () => {
-          // Fallback query if composite index is still building
-          return getDocs(query(collection(db, APP_CONFIG.collections.cards), limit(50)));
-        }),
-        getDocs(query(collection(db, APP_CONFIG.collections.users), limit(100))).catch(() => null),
-      ]);
-
-      let tMap: Record<string, CardTelemetry> = {};
-      if (overviewRes.available && overviewRes.ok) {
-        tMap = overviewRes.data.cards || {};
-        setTelemetryMap(tMap);
-        setDailyMetrics(overviewRes.data.daily || []);
-        setAuditLogs(overviewRes.data.audit || []);
+  const loadAdminData = useCallback(
+    async (isBackgroundRefresh = false) => {
+      if (!user || !isAdmin) return;
+      if (isBackgroundRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
       }
+      try {
+        const [cardsSnap, usersSnap, loadedReports] = await Promise.all([
+          getDocs(query(collection(db, APP_CONFIG.collections.cards), orderBy('createdAt', 'desc'), limit(100))).catch(
+            () => getDocs(query(collection(db, APP_CONFIG.collections.cards), limit(100)))
+          ),
+          getDocs(query(collection(db, APP_CONFIG.collections.users), limit(100))).catch(() => null),
+          fetchCardReports().catch(() => [] as CardReportRecord[]),
+        ]);
 
-      const loadedCards = cardsSnap.docs.map((d) => {
-        const c = docToCardRecord(d.id, d.data() as Record<string, unknown>);
-        const t = tMap[c.id];
-        if (t) {
-          c.viewCount = Math.max(c.viewCount, t.viewCount);
-          c.firstViewedAt = t.firstViewedAt || c.firstViewedAt;
-          c.lastViewedAt = t.lastViewedAt || c.lastViewedAt;
-          c.flags = {
-            reported: c.flags.reported || t.reported,
-            hidden: c.flags.hidden || t.hidden,
-          };
-          if (t.sentVia && !c.sentVia) {
-            c.sentVia = t.sentVia;
-            c.sentAt = t.sentAt || c.sentAt;
-          }
-        }
-        return c;
-      });
-      setCards(loadedCards);
-      setLastDoc(cardsSnap.docs[cardsSnap.docs.length - 1] || null);
-      setHasMore(cardsSnap.docs.length === 25);
+        setReports(loadedReports);
+        const openReportedIds = new Set(loadedReports.filter((r) => r.status === 'open').map((r) => r.cardId));
 
-      if (usersSnap) {
-        const openedByUid = new Map<string, number>();
-        for (const c of loadedCards) {
-          if (c.viewCount > 0) {
-            openedByUid.set(c.ownerUid, (openedByUid.get(c.ownerUid) || 0) + 1);
+        const loadedCards = cardsSnap.docs
+          .map((d) => {
+            const c = docToCardRecord(d.id, d.data() as Record<string, unknown>);
+            if (openReportedIds.has(c.id)) {
+              c.flags = { ...c.flags, reported: true };
+            }
+            return c;
+          })
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+        setCards(loadedCards);
+        setLastDoc(cardsSnap.docs[cardsSnap.docs.length - 1] || null);
+        setHasMore(cardsSnap.docs.length === 100);
+
+        if (usersSnap) {
+          const openedByUid = new Map<string, number>();
+          const totalOpensByUid = new Map<string, number>();
+          for (const c of loadedCards) {
+            if (c.viewCount > 0) {
+              openedByUid.set(c.ownerUid, (openedByUid.get(c.ownerUid) || 0) + 1);
+              totalOpensByUid.set(c.ownerUid, (totalOpensByUid.get(c.ownerUid) || 0) + c.viewCount);
+            }
           }
+          const uRows: SenderUserRow[] = usersSnap.docs.map((d) => {
+            const data = d.data();
+            const lastIso =
+              data.lastActiveAt && typeof data.lastActiveAt.toDate === 'function'
+                ? data.lastActiveAt.toDate().toISOString()
+                : String(data.lastActiveAt || '');
+            return {
+              uid: d.id,
+              displayName: String(data.displayName || ''),
+              email: String(data.email || ''),
+              isAdmin: Boolean(data.isAdmin),
+              cardsCreated: Number(data.cardsCreated || 0),
+              cardsOpened: openedByUid.get(d.id) || 0,
+              totalOpens: totalOpensByUid.get(d.id) || 0,
+              lastActiveAt: lastIso,
+            };
+          });
+          setSenderUsers(uRows);
         }
-        const uRows: SenderUserRow[] = usersSnap.docs.map((d) => {
-          const data = d.data();
-          const lastIso =
-            data.lastActiveAt && typeof data.lastActiveAt.toDate === 'function'
-              ? data.lastActiveAt.toDate().toISOString()
-              : String(data.lastActiveAt || '');
-          return {
-            uid: d.id,
-            displayName: String(data.displayName || ''),
-            email: String(data.email || ''),
-            isAdmin: Boolean(data.isAdmin),
-            cardsCreated: Number(data.cardsCreated || 0),
-            cardsOpened: openedByUid.get(d.id) || 0,
-            lastActiveAt: lastIso,
-          };
-        });
-        setSenderUsers(uRows);
+
+        // Render Firestore data immediately; optionally merge Node backend telemetry if available
+        if (isApiBackendAvailable() !== false) {
+          getIdToken()
+            .then((token) =>
+              token
+                ? tryFetchJson<{
+                    cards?: Record<string, CardTelemetry>;
+                    daily?: DailyMetricPoint[];
+                    audit?: AdminAuditEntry[];
+                  }>('/api/admin/overview', {
+                    headers: { Authorization: `Bearer ${token}` },
+                  })
+                : null
+            )
+            .then((overviewRes) => {
+              if (!overviewRes || !overviewRes.available || !overviewRes.ok) return;
+              const tMap = overviewRes.data.cards || {};
+              setTelemetryMap(tMap);
+              if (overviewRes.data.daily?.length) setDailyMetrics(overviewRes.data.daily);
+              if (overviewRes.data.audit?.length) setAuditLogs(overviewRes.data.audit);
+              setCards((prev) =>
+                prev.map((c) => {
+                  const t = tMap[c.id];
+                  if (!t) return c;
+                  return {
+                    ...c,
+                    viewCount: Math.max(c.viewCount, t.viewCount),
+                    firstViewedAt: t.firstViewedAt || c.firstViewedAt,
+                    lastViewedAt: t.lastViewedAt || c.lastViewedAt,
+                    flags: {
+                      reported: c.flags.reported || t.reported,
+                      hidden: c.flags.hidden || t.hidden,
+                    },
+                    sentVia: c.sentVia || t.sentVia || null,
+                    sentAt: c.sentAt || t.sentAt || null,
+                  };
+                })
+              );
+            })
+            .catch(() => {});
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, APP_CONFIG.collections.cards);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, APP_CONFIG.collections.cards);
-    } finally {
-      setLoading(false);
-    }
-  }, [user, isAdmin, getIdToken]);
+    },
+    [user, isAdmin, getIdToken]
+  );
 
   useEffect(() => {
     if (authReady && isAdmin) {
-      loadAdminData();
+      loadAdminData(false);
     } else if (authReady) {
       setLoading(false);
     }
@@ -199,13 +238,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
   const loadNextPage = async () => {
     if (!lastDoc) return;
     const snap = await getDocs(
-      query(
-        collection(db, APP_CONFIG.collections.cards),
-        orderBy('createdAt', 'desc'),
-        orderBy(documentId()),
-        startAfter(lastDoc),
-        limit(25)
-      )
+      query(collection(db, APP_CONFIG.collections.cards), orderBy('createdAt', 'desc'), startAfter(lastDoc), limit(50))
     );
     const nextCards = snap.docs.map((d) => {
       const c = docToCardRecord(d.id, d.data() as Record<string, unknown>);
@@ -218,31 +251,16 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
       }
       return c;
     });
-    setCards((prev) => [...prev, ...nextCards]);
+    setCards((prev) => {
+      const seen = new Set(prev.map((p) => p.id));
+      return [...prev, ...nextCards.filter((n) => !seen.has(n.id))];
+    });
     setLastDoc(snap.docs[snap.docs.length - 1] || null);
-    setHasMore(snap.docs.length === 25);
+    setHasMore(snap.docs.length === 50);
   };
 
-  // Non-admins get a clean 404 screen (never reveal /admin existence)
-  if (authReady && (!user || !isAdmin)) {
-    return (
-      <div className="max-w-lg mx-auto px-4 py-16 text-center">
-        <h1 className="text-3xl font-bold">404 — Page not found</h1>
-        <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-          The page you requested does not exist.
-        </p>
-        <button
-          type="button"
-          onClick={() => onNavigate('/')}
-          className="mt-6 min-h-[44px] px-5 py-2.5 rounded-xl bg-agaseke-red text-white text-sm font-semibold"
-        >
-          Back to home
-        </button>
-      </div>
-    );
-  }
-
   const rangeStartMs = useMemo(() => {
+    if (timeRange === 'all') return 0;
     const now = Date.now();
     if (timeRange === 'today') {
       const d = new Date();
@@ -453,16 +471,95 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
   };
 
   const handleExportUsersCsv = () => {
-    const header = ['Name', 'Email', 'Cards Created', 'Cards Opened', 'Last Active'];
+    const header = ['Name', 'Email', 'Cards Created', 'Cards Opened', 'Total Opens', 'Last Active'];
     const rows = senderUsers.map((u) => [
       u.displayName,
       u.email,
       String(u.cardsCreated),
       String(u.cardsOpened),
+      String(u.totalOpens),
       u.lastActiveAt,
     ]);
     downloadCsv(`agaseke-wishes-senders-${new Date().toISOString().slice(0, 10)}.csv`, [header, ...rows]);
   };
+
+  const openReportsCount = useMemo(
+    () => reports.filter((r) => r.status === 'open').length,
+    [reports]
+  );
+
+  const effectiveDailyMetrics = useMemo(() => {
+    if (dailyMetrics.length > 0) return dailyMetrics;
+    const byDate = new Map<string, DailyMetricPoint>();
+    for (const c of filteredCards) {
+      if (c.status === 'deleted') continue;
+      const day = c.createdAt.slice(0, 10);
+      if (day) {
+        const pt = byDate.get(day) || { date: day, cardsCreated: 0, cardsSent: 0, cardViews: 0 };
+        pt.cardsCreated += 1;
+        if (c.sentVia) pt.cardsSent += 1;
+        byDate.set(day, pt);
+      }
+      if (c.viewCount > 0) {
+        const openDay = (c.lastViewedAt || c.firstViewedAt || c.createdAt).slice(0, 10);
+        if (openDay) {
+          const pt = byDate.get(openDay) || { date: openDay, cardsCreated: 0, cardsSent: 0, cardViews: 0 };
+          pt.cardViews += c.viewCount;
+          byDate.set(openDay, pt);
+        }
+      }
+    }
+    return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  }, [dailyMetrics, filteredCards]);
+
+  const handleRevealByCardId = async (cardId: string) => {
+    const existing = cards.find((c) => c.id === cardId);
+    if (existing) {
+      await handleModerate({ ...existing, flags: { ...existing.flags, reported: true } }, 'reveal_message');
+      return;
+    }
+    try {
+      const snap = await getDoc(doc(db, APP_CONFIG.collections.cards, cardId));
+      if (snap.exists()) {
+        const fetched = docToCardRecord(snap.id, snap.data() as Record<string, unknown>);
+        await handleModerate({ ...fetched, flags: { ...fetched.flags, reported: true } }, 'reveal_message');
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleSetReportStatus = async (reportId: string, status: 'reviewed' | 'dismissed') => {
+    await updateCardReportStatus(reportId, status).catch(() => {});
+    setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status } : r)));
+  };
+
+  if (!authReady) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+        <div className="h-64 rounded-2xl bg-black/5 dark:bg-white/5 animate-pulse" />
+      </div>
+    );
+  }
+
+  // Non-admins get a clean 404 screen (never reveal /admin existence)
+  if (!user || !isAdmin) {
+    return (
+      <div className="max-w-lg mx-auto px-4 py-16 text-center">
+        <h1 className="text-3xl font-bold">404 — Page not found</h1>
+        <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+          The page you requested does not exist.
+        </p>
+        <button
+          type="button"
+          onClick={() => onNavigate('/')}
+          className="mt-6 min-h-[44px] px-5 py-2.5 rounded-xl bg-agaseke-red text-white text-sm font-semibold"
+        >
+          Back to home
+        </button>
+      </div>
+    );
+  }
 
   const christmasDays = daysUntil(11, 25);
   const newYearDays = daysUntil(0, 1);
@@ -477,8 +574,8 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-zinc-900 border border-black/10 dark:border-white/10">
-          {(['overview', 'cards', 'users', 'audit'] as AdminTab[]).map((tKey) => (
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white dark:bg-zinc-900 border border-black/10 dark:border-white/10">
+          {(['overview', 'cards', 'reports', 'users', 'audit'] as AdminTab[]).map((tKey) => (
             <button
               key={tKey}
               type="button"
@@ -487,7 +584,11 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                 tab === tKey ? 'bg-ink text-cream dark:bg-cream dark:text-ink' : 'text-zinc-600 dark:text-zinc-400'
               }`}
             >
-              {tKey === 'audit' ? 'Audit log' : tKey}
+              {tKey === 'audit'
+                ? 'Audit log'
+                : tKey === 'reports' && openReportsCount > 0
+                ? `Reports (${openReportsCount})`
+                : tKey}
             </button>
           ))}
         </div>
@@ -496,6 +597,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
       {/* Time Range Bar */}
       <div className="flex flex-wrap items-center gap-2">
         {([
+          ['all', 'All time'],
           ['today', 'Today'],
           ['7d', '7 days'],
           ['30d', '30 days'],
@@ -533,6 +635,16 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
             />
           </div>
         )}
+
+        <button
+          type="button"
+          onClick={() => loadAdminData(true)}
+          disabled={refreshing || loading}
+          className="min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold border border-black/10 dark:border-white/15 bg-white dark:bg-zinc-900 inline-flex items-center gap-1.5 ml-auto disabled:opacity-60"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+        </button>
       </div>
 
       {loading ? (
@@ -567,11 +679,11 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 p-5">
                   <h2 className="text-sm font-bold">Daily cards created &amp; opens</h2>
-                  {dailyMetrics.length === 0 ? (
+                  {effectiveDailyMetrics.length === 0 ? (
                     <p className="mt-6 text-xs text-zinc-500">No daily activity recorded yet.</p>
                   ) : (
                     <div className="mt-4 space-y-2.5">
-                      {dailyMetrics.slice(-10).map((d) => (
+                      {effectiveDailyMetrics.slice(-10).map((d) => (
                         <div key={d.date} className="grid grid-cols-12 items-center gap-2 text-xs tabular-nums">
                           <span className="col-span-3 text-zinc-500">{d.date.slice(5)}</span>
                           <div className="col-span-7 flex items-center gap-1.5">
@@ -831,6 +943,69 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
             </div>
           )}
 
+          {tab === 'reports' && (
+            <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs tabular-nums">
+                <thead>
+                  <tr className="border-b border-black/10 dark:border-white/10 text-zinc-500">
+                    <th className="p-3 font-semibold">Time</th>
+                    <th className="p-3 font-semibold">Card ID</th>
+                    <th className="p-3 font-semibold">Reason</th>
+                    <th className="p-3 font-semibold">Status</th>
+                    <th className="p-3 font-semibold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reports.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="p-6 text-center text-zinc-500">
+                        No abuse reports submitted yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    reports.map((rep) => (
+                      <tr key={rep.id} className="border-b border-black/5 dark:border-white/5">
+                        <td className="p-3 whitespace-nowrap">{rep.createdAt.slice(0, 16).replace('T', ' ')}</td>
+                        <td className="p-3 font-mono whitespace-nowrap">{rep.cardId}</td>
+                        <td className="p-3">{rep.reason}</td>
+                        <td className="p-3 capitalize whitespace-nowrap">{rep.status}</td>
+                        <td className="p-3 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleRevealByCardId(rep.cardId)}
+                              className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 font-semibold hover:opacity-85"
+                            >
+                              Reveal card
+                            </button>
+                            {rep.status === 'open' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetReportStatus(rep.id, 'reviewed')}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 font-semibold hover:opacity-85"
+                                >
+                                  Mark reviewed
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetReportStatus(rep.id, 'dismissed')}
+                                  className="px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/10 font-medium hover:opacity-85"
+                                >
+                                  Dismiss
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           {tab === 'users' && (
             <div className="space-y-4">
               <div className="flex justify-end">
@@ -852,6 +1027,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                       <th className="p-3 font-semibold">Role</th>
                       <th className="p-3 font-semibold">Cards created</th>
                       <th className="p-3 font-semibold">Cards opened</th>
+                      <th className="p-3 font-semibold">Total opens</th>
                       <th className="p-3 font-semibold">Last active</th>
                     </tr>
                   </thead>
@@ -863,6 +1039,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                         <td className="p-3">{u.isAdmin ? 'Admin' : 'User'}</td>
                         <td className="p-3">{u.cardsCreated}</td>
                         <td className="p-3">{u.cardsOpened}</td>
+                        <td className="p-3 font-semibold">{u.totalOpens}</td>
                         <td className="p-3">{u.lastActiveAt.slice(0, 16).replace('T', ' ')}</td>
                       </tr>
                     ))}

@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Flag, MailOpen, Wand2, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { fetchPublicCard } from '../lib/cardsApi';
+import { fetchPublicCard, recordPublicCardOpen, submitCardReport } from '../lib/cardsApi';
 import { getTemplateById } from '../templates/data';
 import { EnvelopeCardExperience } from '../components/EnvelopeCardExperience';
 import type { CardRecord } from '../types/card';
@@ -20,6 +20,7 @@ export function PublicCardPage({ cardId, queryString, onNavigate }: PublicCardPa
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('');
   const [reportSent, setReportSent] = useState(false);
+  const recordedOpenRef = useRef<string | null>(null);
 
   const isPreviewFlag = new URLSearchParams(queryString).get('preview') === '1';
 
@@ -63,31 +64,30 @@ export function PublicCardPage({ cardId, queryString, onNavigate }: PublicCardPa
     if (!card) return;
     const isOwner = Boolean(user && user.uid === card.ownerUid);
     if (isOwner || isPreviewFlag) return;
+    if (recordedOpenRef.current === card.id) return;
+    recordedOpenRef.current = card.id;
 
-    const sessionKey = `agaseke_opened_${card.id}`;
-    try {
-      if (window.sessionStorage.getItem(sessionKey)) return;
-      window.sessionStorage.setItem(sessionKey, '1');
-    } catch {
-      // Proceed even if sessionStorage is unavailable
-    }
+    const hadFirstView = Boolean(card.firstViewedAt);
+    const nowIso = new Date().toISOString();
+    setCard((prev) =>
+      prev
+        ? {
+            ...prev,
+            viewCount: prev.viewCount + 1,
+            firstViewedAt: prev.firstViewedAt || nowIso,
+            lastViewedAt: nowIso,
+          }
+        : prev
+    );
 
-    fetch(`/api/cards/${encodeURIComponent(card.id)}/open`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isOwner: false }),
-    }).catch(() => {});
+    void recordPublicCardOpen(card.id, hadFirstView);
   };
 
   const handleReportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!card) return;
     try {
-      await fetch(`/api/cards/${encodeURIComponent(card.id)}/report`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: reportReason.trim() || 'Inappropriate content' }),
-      });
+      await submitCardReport(card.id, reportReason.trim() || 'Inappropriate content');
       setReportSent(true);
     } catch {
       // Ignore

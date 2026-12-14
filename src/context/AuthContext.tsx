@@ -1,7 +1,7 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth, signInWithGooglePopup, signOutFirebase } from '../lib/firebase';
-import { checkUserIsAdmin, ensureUserProfile, tryFetchJson } from '../lib/cardsApi';
+import { syncUserProfileAndAdmin } from '../lib/cardsApi';
 
 interface AuthContextValue {
   user: User | null;
@@ -24,16 +24,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(firebaseUser);
       if (firebaseUser) {
         try {
-          await ensureUserProfile(firebaseUser);
-          const token = await firebaseUser.getIdToken();
-          const apiRes = await tryFetchJson<{ isAdmin?: boolean }>('/api/auth/me', {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (apiRes.available) {
-            setIsAdmin(apiRes.ok ? Boolean(apiRes.data.isAdmin) : false);
-          } else {
-            setIsAdmin(await checkUserIsAdmin(firebaseUser.uid));
-          }
+          const adminFlag = await syncUserProfileAndAdmin(firebaseUser);
+          setIsAdmin(adminFlag);
         } catch {
           setIsAdmin(false);
         }
@@ -45,26 +37,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return unsubscribe;
   }, []);
 
-  const signInWithGoogle = async (): Promise<User | null> => {
+  const signInWithGoogle = useCallback(async (): Promise<User | null> => {
     const cred = await signInWithGooglePopup();
     return cred.user;
-  };
+  }, []);
 
-  const signOut = async (): Promise<void> => {
+  const signOut = useCallback(async (): Promise<void> => {
     await signOutFirebase();
     setIsAdmin(false);
-  };
+  }, []);
 
-  const getIdToken = async (): Promise<string | null> => {
+  const getIdToken = useCallback(async (): Promise<string | null> => {
     if (!auth.currentUser) return null;
     return auth.currentUser.getIdToken();
-  };
+  }, []);
 
-  return (
-    <AuthContext.Provider value={{ user, authReady, isAdmin, signInWithGoogle, signOut, getIdToken }}>
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo(
+    () => ({ user, authReady, isAdmin, signInWithGoogle, signOut, getIdToken }),
+    [user, authReady, isAdmin, signInWithGoogle, signOut, getIdToken]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

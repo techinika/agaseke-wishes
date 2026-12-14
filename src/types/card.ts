@@ -136,3 +136,11 @@ export interface DailyMetricPoint {
   cardsSent: number;
   cardViews: number;
 }
+
+export interface CardReportRecord {
+  id: string;
+  cardId: string;
+  reason: string;
+  status: 'open' | 'reviewed' | 'dismissed';
+  createdAt: string;
+}

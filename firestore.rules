@@ -127,6 +127,30 @@ service cloud.firestore {
         data.lastActiveAt is timestamp;
     }
 
+    function wishesIsValidReport(data) {
+      return data.keys().hasAll(['cardId', 'reason', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['cardId', 'reason', 'status', 'createdAt']) &&
+        wishesIsValidCardId(data.cardId) &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240 &&
+        data.status in ['open', 'reviewed', 'dismissed'] &&
+        data.createdAt is timestamp;
+    }
+
+    function wishesIsPublicOpenUpdate() {
+      return wishesExisting().status == 'ready' &&
+        wishesExisting().flags.hidden == false &&
+        wishesIncoming().diff(wishesExisting()).affectedKeys().hasOnly([
+          'viewCount', 'firstViewedAt', 'lastViewedAt'
+        ]) &&
+        wishesIncoming().viewCount is number &&
+        wishesIncoming().viewCount == wishesExisting().viewCount + 1 &&
+        wishesIncoming().lastViewedAt == request.time &&
+        (
+          (wishesExisting().firstViewedAt == null && wishesIncoming().firstViewedAt == request.time) ||
+          (wishesExisting().firstViewedAt != null && wishesIncoming().firstViewedAt == wishesExisting().firstViewedAt)
+        );
+    }
+
     match /wishes_cards/{cardId} {
       // Single-doc public read allowed only by exact unguessable cardId when ready & not hidden
       allow get: if wishesIsValidCardId(cardId) && (
@@ -155,22 +179,27 @@ service cloud.firestore {
         wishesIncoming().createdAt == request.time &&
         wishesIncoming().updatedAt == request.time;
 
-      allow update: if wishesIsVerified() &&
-        wishesIsValidCardId(cardId) &&
+      allow update: if wishesIsValidCardId(cardId) &&
         wishesIsValidCard(wishesIncoming()) &&
         wishesIncoming().id == wishesExisting().id &&
         wishesIncoming().ownerUid == wishesExisting().ownerUid &&
         wishesIncoming().createdAt == wishesExisting().createdAt &&
-        wishesIncoming().updatedAt == request.time &&
-        wishesIncoming().viewCount == wishesExisting().viewCount &&
-        wishesIncoming().firstViewedAt == wishesExisting().firstViewedAt &&
-        wishesIncoming().lastViewedAt == wishesExisting().lastViewedAt &&
         (
-          wishesIsAdminModerationUpdate() ||
+          wishesIsPublicOpenUpdate() ||
           (
-            wishesExisting().ownerUid == request.auth.uid &&
-            wishesExisting().status == 'ready' &&
-            (wishesIsOwnerEditTextUpdate() || wishesIsOwnerRecordSendUpdate() || wishesIsOwnerSoftDeleteUpdate())
+            wishesIsVerified() &&
+            wishesIncoming().updatedAt == request.time &&
+            wishesIncoming().viewCount == wishesExisting().viewCount &&
+            wishesIncoming().firstViewedAt == wishesExisting().firstViewedAt &&
+            wishesIncoming().lastViewedAt == wishesExisting().lastViewedAt &&
+            (
+              wishesIsAdminModerationUpdate() ||
+              (
+                wishesExisting().ownerUid == request.auth.uid &&
+                wishesExisting().status == 'ready' &&
+                (wishesIsOwnerEditTextUpdate() || wishesIsOwnerRecordSendUpdate() || wishesIsOwnerSoftDeleteUpdate())
+              )
+            )
           )
         );
 
@@ -203,6 +232,28 @@ service cloud.firestore {
         wishesIncoming().diff(wishesExisting()).affectedKeys().hasOnly([
           'displayName', 'email', 'cardsCreated', 'lastActiveAt'
         ]);
+
+      allow delete: if false;
+    }
+
+    match /wishes_reports/{reportId} {
+      allow get: if wishesIsValidId(reportId) && wishesIsAdmin();
+      allow list: if wishesIsAdmin();
+
+      // Recipients (who do not sign in) can submit reports for valid existing cards
+      allow create: if wishesIsValidId(reportId) &&
+        wishesIsValidReport(wishesIncoming()) &&
+        wishesIncoming().status == 'open' &&
+        wishesIncoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/wishes_cards/$(wishesIncoming().cardId));
+
+      allow update: if wishesIsValidId(reportId) &&
+        wishesIsAdmin() &&
+        wishesIsValidReport(wishesIncoming()) &&
+        wishesIncoming().cardId == wishesExisting().cardId &&
+        wishesIncoming().reason == wishesExisting().reason &&
+        wishesIncoming().createdAt == wishesExisting().createdAt &&
+        wishesIncoming().diff(wishesExisting()).affectedKeys().hasOnly(['status']);
 
       allow delete: if false;
     }
