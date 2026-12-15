@@ -69,43 +69,62 @@ export function ParticleCanvas({
   // Spawn an extra festive burst when the user opens the envelope or previews an effect
   useEffect(() => {
     if (reducedMotion || burstKey === 0) return;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     const w = contained ? dimsRef.current.w : window.innerWidth;
     const h = contained ? dimsRef.current.h : window.innerHeight;
     const cx = w / 2;
     const cy = h * 0.45;
     const paletteSet = getColorsForKind(kind, palette);
-    const burstCount = contained ? 20 : 28;
+    const burstCount = contained ? (isMobile ? 14 : 20) : isMobile ? 20 : 28;
     const speedScale = contained ? 0.65 : 1;
+    const keepLimit = contained ? (isMobile ? 14 : 24) : isMobile ? 22 : 36;
 
-    const burst: Particle[] = Array.from({ length: burstCount }, (_, i) => {
+    const list = particlesRef.current;
+    if (list.length > keepLimit) {
+      list.length = keepLimit;
+    }
+
+    for (let i = 0; i < burstCount; i++) {
       const angle = (Math.PI * 2 * i) / burstCount + (Math.random() - 0.5) * 0.25;
       const speed = (2.4 + Math.random() * 4.2) * speedScale;
-      return {
+      list.push({
         x: cx,
         y: cy,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed - 1.2 * speedScale,
-        size: (contained ? 2.8 : 3.5) + Math.random() * (contained ? 2.6 : 3.5),
+        size: (contained ? 2.8 : 3.5) + Math.random() * (contained ? 2.4 : 3.2),
         alpha: 0.98,
         phase: Math.random() * Math.PI * 2,
         spin: (Math.random() - 0.5) * 0.14,
         color: paletteSet[i % paletteSet.length],
         isBurst: true,
-      };
-    });
-    particlesRef.current = [...particlesRef.current.slice(0, contained ? 24 : 36), ...burst];
+      });
+    }
   }, [burstKey, kind, palette, reducedMotion, contained]);
 
   useEffect(() => {
     if (reducedMotion) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
 
     let animId = 0;
+    let resizeRaf = 0;
     let paused = document.hidden;
-    const count = contained ? (kind === 'confetti' ? 22 : 18) : kind === 'confetti' ? 34 : 28;
+    const isMobile = window.innerWidth < 768;
+    const count = contained
+      ? isMobile
+        ? 12
+        : kind === 'confetti'
+        ? 22
+        : 18
+      : isMobile
+      ? 20
+      : kind === 'confetti'
+      ? 34
+      : 28;
+    const maxTotalParticles = isMobile ? 46 : 75;
 
     const measure = () => {
       if (contained && canvas.parentElement) {
@@ -117,21 +136,41 @@ export function ParticleCanvas({
       return { w: window.innerWidth, h: window.innerHeight };
     };
 
-    const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const applyResize = (force = false) => {
       const { w, h } = measure();
+      const prev = dimsRef.current;
+      // Ignore small vertical address-bar resize jitter on mobile fullscreen canvas
+      if (!force && !contained && canvas.width > 0 && w === prev.w && Math.abs(h - prev.h) < 100) {
+        return;
+      }
+      const maxDpr = window.innerWidth < 768 ? 1.5 : 2;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      const targetW = Math.round(w * dpr);
+      const targetH = Math.round(h * dpr);
       dimsRef.current = { w, h };
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
+
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    resize();
+
+    const scheduleResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = 0;
+        applyResize(false);
+      });
+    };
+
+    applyResize(true);
 
     const colors = getColorsForKind(kind, palette);
     const { w: initW, h: initH } = dimsRef.current;
     const activeBursts = particlesRef.current.filter((p) => p.isBurst);
 
-    const ambient = Array.from({ length: count }, (_, i) => {
+    const ambient: Particle[] = Array.from({ length: count }, (_, i) => {
       const rising = kind === 'rising-stars' || kind === 'sun-motes';
       const speedScale = contained ? 0.72 : 1;
       return {
@@ -146,10 +185,10 @@ export function ParticleCanvas({
             : 0.4 + Math.random() * 0.75) * speedScale,
         size:
           kind === 'confetti'
-            ? (contained ? 2.8 : 3.5) + Math.random() * (contained ? 2.5 : 3.5)
+            ? (contained ? 2.8 : 3.5) + Math.random() * (contained ? 2.4 : 3.2)
             : kind === 'snow'
-            ? 2 + Math.random() * 2.8
-            : 2 + Math.random() * 2.5,
+            ? 2 + Math.random() * 2.6
+            : 2 + Math.random() * 2.4,
         alpha: kind === 'confetti' ? 0.88 : 0.42 + Math.random() * 0.5,
         phase: i * 0.6,
         spin: (Math.random() - 0.5) * 0.08,
@@ -169,26 +208,30 @@ export function ParticleCanvas({
       ptr.y = clientY;
       ptr.active = true;
 
-      const dist = Math.hypot(clientX - ptr.lastSpawnX, clientY - ptr.lastSpawnY);
-      if (dist >= 14) {
+      const ddx = clientX - ptr.lastSpawnX;
+      const ddy = clientY - ptr.lastSpawnY;
+      const distSq = ddx * ddx + ddy * ddy;
+      if (distSq >= 256) {
         ptr.lastSpawnX = clientX;
         ptr.lastSpawnY = clientY;
-        const trailColor = colors[Math.floor(Math.random() * colors.length)];
-        const trailCount = dist > 40 ? 2 : 1;
-        const additions: Particle[] = Array.from({ length: trailCount }, () => ({
-          x: clientX + (Math.random() - 0.5) * 8,
-          y: clientY + (Math.random() - 0.5) * 8,
-          vx: ptr.vx * 0.22 + (Math.random() - 0.5) * 0.8,
-          vy: ptr.vy * 0.22 - 0.35 + (Math.random() - 0.5) * 0.8,
-          size: 2.2 + Math.random() * 2.2,
-          alpha: 0.85,
-          phase: Math.random() * Math.PI * 2,
-          spin: (Math.random() - 0.5) * 0.16,
-          color: trailColor,
-          isTrail: true,
-        }));
-        if (particlesRef.current.length < 75) {
-          particlesRef.current.push(...additions);
+        const list = particlesRef.current;
+        if (list.length < maxTotalParticles) {
+          const trailColor = colors[Math.floor(Math.random() * colors.length)];
+          const trailCount = !isMobile && distSq > 1600 ? 2 : 1;
+          for (let i = 0; i < trailCount && list.length < maxTotalParticles; i++) {
+            list.push({
+              x: clientX + (Math.random() - 0.5) * 8,
+              y: clientY + (Math.random() - 0.5) * 8,
+              vx: ptr.vx * 0.22 + (Math.random() - 0.5) * 0.8,
+              vy: ptr.vy * 0.22 - 0.35 + (Math.random() - 0.5) * 0.8,
+              size: 2.2 + Math.random() * 2.1,
+              alpha: 0.85,
+              phase: Math.random() * Math.PI * 2,
+              spin: (Math.random() - 0.5) * 0.16,
+              color: trailColor,
+              isTrail: true,
+            });
+          }
         }
       }
     };
@@ -213,8 +256,11 @@ export function ParticleCanvas({
       const ptr = pointerRef.current;
       ctx.clearRect(0, 0, w, h);
 
-      const nextList: Particle[] = [];
-      for (const p of particlesRef.current) {
+      const list = particlesRef.current;
+      let writeIdx = 0;
+
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
         p.phase += (p.spin || 0.025) * dt;
         if (p.isBurst) {
           p.vy += 0.085 * dt;
@@ -227,11 +273,11 @@ export function ParticleCanvas({
           p.alpha -= 0.024 * dt;
           if (p.alpha <= 0.02) continue;
         } else if (!contained && ptr.active) {
-          // Gentle magnetic drift toward/around active cursor or reading finger
           const dx = ptr.x - p.x;
           const dy = ptr.y - p.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 12 && dist < 150) {
+          const distSq = dx * dx + dy * dy;
+          if (distSq > 144 && distSq < 22500) {
+            const dist = Math.sqrt(distSq);
             const pull = ((150 - dist) / 150) * 0.08 * dt;
             p.x += (dx / dist) * pull * 4 + ptr.vx * pull * 0.6;
             p.y += (dy / dist) * pull * 4 + ptr.vy * pull * 0.6;
@@ -289,9 +335,11 @@ export function ParticleCanvas({
           ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
           ctx.fill();
         }
-        nextList.push(p);
+
+        list[writeIdx] = p;
+        writeIdx += 1;
       }
-      particlesRef.current = nextList;
+      list.length = writeIdx;
       ctx.globalAlpha = 1;
       animId = window.requestAnimationFrame(tick);
     };
@@ -308,18 +356,23 @@ export function ParticleCanvas({
 
     let ro: ResizeObserver | null = null;
     if (contained && canvas.parentElement && typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(resize);
+      ro = new ResizeObserver(scheduleResize);
       ro.observe(canvas.parentElement);
     }
 
+    const supportsPointer = typeof window.PointerEvent !== 'undefined';
     if (!contained) {
-      window.addEventListener('pointermove', onPointerMove, { passive: true });
-      window.addEventListener('pointerdown', onPointerDown, { passive: true });
-      window.addEventListener('touchmove', onTouchMove, { passive: true });
-      window.addEventListener('pointerup', onPointerEnd, { passive: true });
-      window.addEventListener('touchend', onPointerEnd, { passive: true });
+      if (supportsPointer) {
+        window.addEventListener('pointermove', onPointerMove, { passive: true });
+        window.addEventListener('pointerdown', onPointerDown, { passive: true });
+        window.addEventListener('pointerup', onPointerEnd, { passive: true });
+        window.addEventListener('pointercancel', onPointerEnd, { passive: true });
+      } else {
+        window.addEventListener('touchmove', onTouchMove, { passive: true });
+        window.addEventListener('touchend', onPointerEnd, { passive: true });
+      }
+      window.addEventListener('resize', scheduleResize, { passive: true });
     }
-    window.addEventListener('resize', resize);
     document.addEventListener('visibilitychange', onVis);
     if (!paused) {
       animId = window.requestAnimationFrame(tick);
@@ -327,15 +380,20 @@ export function ParticleCanvas({
 
     return () => {
       window.cancelAnimationFrame(animId);
+      if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
       ro?.disconnect();
       if (!contained) {
-        window.removeEventListener('pointermove', onPointerMove);
-        window.removeEventListener('pointerdown', onPointerDown);
-        window.removeEventListener('touchmove', onTouchMove);
-        window.removeEventListener('pointerup', onPointerEnd);
-        window.removeEventListener('touchend', onPointerEnd);
+        if (supportsPointer) {
+          window.removeEventListener('pointermove', onPointerMove);
+          window.removeEventListener('pointerdown', onPointerDown);
+          window.removeEventListener('pointerup', onPointerEnd);
+          window.removeEventListener('pointercancel', onPointerEnd);
+        } else {
+          window.removeEventListener('touchmove', onTouchMove);
+          window.removeEventListener('touchend', onPointerEnd);
+        }
+        window.removeEventListener('resize', scheduleResize);
       }
-      window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [kind, palette, reducedMotion, contained]);

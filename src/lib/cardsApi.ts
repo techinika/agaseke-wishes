@@ -43,7 +43,7 @@ export async function tryFetchJson<T>(
     return { available: false };
   }
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 1500);
+  const timeoutId = window.setTimeout(() => controller.abort(), 4500);
   try {
     const res = await fetch(url, { ...init, signal: controller.signal });
     const contentType = res.headers.get('content-type') || '';

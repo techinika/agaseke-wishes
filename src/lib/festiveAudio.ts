@@ -14,16 +14,20 @@ function getAudioContext(): AudioContext | null {
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
 
-  if (!audioCtx) {
-    audioCtx = new Ctor();
-    masterGain = audioCtx.createGain();
-    masterGain.gain.setValueAtTime(0.85, audioCtx.currentTime);
-    masterGain.connect(audioCtx.destination);
+  try {
+    if (!audioCtx) {
+      audioCtx = new Ctor();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.setValueAtTime(0.85, audioCtx.currentTime);
+      masterGain.connect(audioCtx.destination);
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  } catch {
+    return null;
   }
-  if (audioCtx.state === 'suspended') {
-    audioCtx.resume().catch(() => {});
-  }
-  return audioCtx;
 }
 
 function playBellTone(
@@ -34,61 +38,68 @@ function playBellTone(
   volume: number,
   withHarmonic = true
 ) {
-  if (!masterGain) return;
+  if (!masterGain || ctx.state !== 'running') return;
+  try {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, startTime);
 
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(freq, startTime);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(volume, startTime + 0.018);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
-  gain.gain.setValueAtTime(0.0001, startTime);
-  gain.gain.linearRampToValueAtTime(volume, startTime + 0.018);
-  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.04);
 
-  osc.connect(gain);
-  gain.connect(masterGain);
-  osc.start(startTime);
-  osc.stop(startTime + duration + 0.04);
+    if (withHarmonic) {
+      const overtone = ctx.createOscillator();
+      const overGain = ctx.createGain();
+      overtone.type = 'sine';
+      overtone.frequency.setValueAtTime(freq * 2, startTime);
 
-  if (withHarmonic) {
-    const overtone = ctx.createOscillator();
-    const overGain = ctx.createGain();
-    overtone.type = 'sine';
-    overtone.frequency.setValueAtTime(freq * 2, startTime);
+      overGain.gain.setValueAtTime(0.0001, startTime);
+      overGain.gain.linearRampToValueAtTime(volume * 0.22, startTime + 0.012);
+      overGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration * 0.65);
 
-    overGain.gain.setValueAtTime(0.0001, startTime);
-    overGain.gain.linearRampToValueAtTime(volume * 0.22, startTime + 0.012);
-    overGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration * 0.65);
-
-    overtone.connect(overGain);
-    overGain.connect(masterGain);
-    overtone.start(startTime);
-    overtone.stop(startTime + duration * 0.7);
+      overtone.connect(overGain);
+      overGain.connect(masterGain);
+      overtone.start(startTime);
+      overtone.stop(startTime + duration * 0.7);
+    }
+  } catch {
+    // Ignore transient audio scheduling errors in restricted WebViews
   }
 }
 
 function playSoftPad(ctx: AudioContext, freq: number, startTime: number, duration: number, volume: number) {
-  if (!masterGain) return;
-  const osc = ctx.createOscillator();
-  const filter = ctx.createBiquadFilter();
-  const gain = ctx.createGain();
+  if (!masterGain || ctx.state !== 'running') return;
+  try {
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
 
-  osc.type = 'triangle';
-  osc.frequency.setValueAtTime(freq, startTime);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, startTime);
 
-  filter.type = 'lowpass';
-  filter.frequency.setValueAtTime(520, startTime);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(520, startTime);
 
-  gain.gain.setValueAtTime(0.0001, startTime);
-  gain.gain.linearRampToValueAtTime(volume, startTime + 0.12);
-  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(volume, startTime + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
-  osc.connect(filter);
-  filter.connect(gain);
-  gain.connect(masterGain);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
 
-  osc.start(startTime);
-  osc.stop(startTime + duration + 0.05);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.05);
+  } catch {
+    // Ignore transient audio scheduling errors in restricted WebViews
+  }
 }
 
 // 16-step warm holiday celesta melody + gentle harmonic bass
@@ -115,8 +126,9 @@ const BEAT_MS = 520;
 
 function scheduleMusicStep() {
   if (!musicPlaying) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
   const ctx = getAudioContext();
-  if (!ctx || !masterGain) return;
+  if (!ctx || !masterGain || ctx.state !== 'running') return;
 
   const step = MELODY_STEPS[stepIndex % MELODY_STEPS.length];
   stepIndex += 1;
@@ -138,8 +150,12 @@ export function startFestiveMusic(): void {
   if (!ctx) return;
 
   if (masterGain) {
-    masterGain.gain.cancelScheduledValues(ctx.currentTime);
-    masterGain.gain.setTargetAtTime(0.85, ctx.currentTime, 0.08);
+    try {
+      masterGain.gain.cancelScheduledValues(ctx.currentTime);
+      masterGain.gain.setTargetAtTime(0.85, ctx.currentTime, 0.08);
+    } catch {
+      // Ignore
+    }
   }
 
   if (musicPlaying) return;
@@ -155,9 +171,13 @@ export function stopFestiveMusic(): void {
     musicTimer = null;
   }
   if (audioCtx && masterGain) {
-    const now = audioCtx.currentTime;
-    masterGain.gain.cancelScheduledValues(now);
-    masterGain.gain.setTargetAtTime(0.0001, now, 0.05);
+    try {
+      const now = audioCtx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setTargetAtTime(0.0001, now, 0.05);
+    } catch {
+      // Ignore
+    }
   }
 }
 
@@ -167,13 +187,17 @@ export function isFestiveMusicPlaying(): boolean {
 
 function ensureUnmutedForChime(ctx: AudioContext): void {
   if (!masterGain) return;
-  masterGain.gain.cancelScheduledValues(ctx.currentTime);
-  masterGain.gain.setValueAtTime(0.85, ctx.currentTime);
+  try {
+    masterGain.gain.cancelScheduledValues(ctx.currentTime);
+    masterGain.gain.setValueAtTime(0.85, ctx.currentTime);
+  } catch {
+    // Ignore
+  }
 }
 
 export function playEnvelopeOpenChime(): void {
   const ctx = getAudioContext();
-  if (!ctx || !masterGain) return;
+  if (!ctx || !masterGain || ctx.state !== 'running') return;
   ensureUnmutedForChime(ctx);
 
   const now = ctx.currentTime;
@@ -185,7 +209,7 @@ export function playEnvelopeOpenChime(): void {
 
 export function playCardRevealFanfare(): void {
   const ctx = getAudioContext();
-  if (!ctx || !masterGain) return;
+  if (!ctx || !masterGain || ctx.state !== 'running') return;
   ensureUnmutedForChime(ctx);
 
   const now = ctx.currentTime;
@@ -200,7 +224,7 @@ export function playCardRevealFanfare(): void {
 
 export function playPageTurnChime(): void {
   const ctx = getAudioContext();
-  if (!ctx || !masterGain) return;
+  if (!ctx || !masterGain || ctx.state !== 'running') return;
   ensureUnmutedForChime(ctx);
 
   const now = ctx.currentTime;

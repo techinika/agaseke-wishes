@@ -56,8 +56,12 @@ export function EnvelopeCardExperience({
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [burstKey, setBurstKey] = useState(0);
-  const [pointerActive, setPointerActive] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const glowRef = useRef<HTMLDivElement | null>(null);
+  const stageRectRef = useRef<DOMRect | null>(null);
+  const pointerRafRef = useRef<number>(0);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const isCoarsePointerRef = useRef<boolean>(false);
   const openedRef = useRef(false);
   const openTimerRef = useRef<number | null>(null);
 
@@ -81,7 +85,24 @@ export function EnvelopeCardExperience({
     setReducedMotion(mq.matches);
     const handler = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
     mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
+
+    const coarseMq = window.matchMedia('(pointer: coarse)');
+    isCoarsePointerRef.current = coarseMq.matches;
+    const coarseHandler = (e: MediaQueryListEvent) => {
+      isCoarsePointerRef.current = e.matches;
+    };
+    coarseMq.addEventListener('change', coarseHandler);
+
+    const invalidateRect = () => {
+      stageRectRef.current = null;
+    };
+    window.addEventListener('resize', invalidateRect, { passive: true });
+
+    return () => {
+      mq.removeEventListener('change', handler);
+      coarseMq.removeEventListener('change', coarseHandler);
+      window.removeEventListener('resize', invalidateRect);
+    };
   }, []);
 
   useEffect(() => {
@@ -92,18 +113,29 @@ export function EnvelopeCardExperience({
     }
 
     setRevealedWordCount(0);
-    const totalMs = Math.min(3400, Math.max(900, words.length * 65));
-    const stepMs = Math.max(25, Math.floor(totalMs / Math.max(words.length, 1)));
+    // Step smoothly at ~18Hz instead of 40Hz so mobile 3D cover flip stays butter-smooth
+    const totalTokens = Math.max(words.length, 1);
+    const stepMs = 55;
+    const maxSteps = 44;
+    const tokensPerTick = Math.max(1, Math.ceil(totalTokens / maxSteps));
     let count = 0;
-    const timer = window.setInterval(() => {
-      count += 1;
-      setRevealedWordCount(count);
-      if (count >= words.length) {
-        window.clearInterval(timer);
-      }
-    }, stepMs);
+    let intervalId: number | null = null;
 
-    return () => window.clearInterval(timer);
+    const startDelay = window.setTimeout(() => {
+      intervalId = window.setInterval(() => {
+        count = Math.min(totalTokens, count + tokensPerTick);
+        setRevealedWordCount(count);
+        if (count >= totalTokens && intervalId !== null) {
+          window.clearInterval(intervalId);
+          intervalId = null;
+        }
+      }, stepMs);
+    }, 160);
+
+    return () => {
+      window.clearTimeout(startDelay);
+      if (intervalId !== null) window.clearInterval(intervalId);
+    };
   }, [stage, words, reducedMotion, skipReveal]);
 
   useEffect(() => {
@@ -163,64 +195,78 @@ export function EnvelopeCardExperience({
     setLiveAnnouncement('Card opened');
   };
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-      ) {
-        return;
-      }
-      if (document.querySelector('[role="dialog"]')) return;
+  const keyActionRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyActionRef.current = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    ) {
+      return;
+    }
+    if (document.querySelector('[role="dialog"]')) return;
 
-      if (e.key === 'ArrowRight') {
-        if (stage === 'envelope') {
-          e.preventDefault();
-          handleOpenEnvelope();
-        } else if (stage === 'cover') {
-          e.preventDefault();
-          handleOpenCover();
-        } else if (stage === 'inside') {
-          e.preventDefault();
-          if (revealedWordCount < words.length && !skipReveal && !reducedMotion) {
-            setSkipReveal(true);
-          } else {
-            if (soundEnabled) playPageTurnChime();
-            setStage('back');
-            setLiveAnnouncement('Back page of card');
-          }
-        }
-      } else if (e.key === 'ArrowLeft') {
-        if (stage === 'back') {
-          e.preventDefault();
-          if (soundEnabled) playPageTurnChime();
-          setStage('inside');
-          setLiveAnnouncement('Inside card message');
-        } else if (stage === 'inside') {
-          e.preventDefault();
+    if (e.key === 'ArrowRight') {
+      if (stage === 'envelope') {
+        e.preventDefault();
+        handleOpenEnvelope();
+      } else if (stage === 'cover') {
+        e.preventDefault();
+        handleOpenCover();
+      } else if (stage === 'inside') {
+        e.preventDefault();
+        if (revealedWordCount < words.length && !skipReveal && !reducedMotion) {
           setSkipReveal(true);
+        } else {
           if (soundEnabled) playPageTurnChime();
-          setStage('cover');
-          setLiveAnnouncement('Returned to card cover');
+          setStage('back');
+          setLiveAnnouncement('Back page of card');
         }
       }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  });
+    } else if (e.key === 'ArrowLeft') {
+      if (stage === 'back') {
+        e.preventDefault();
+        if (soundEnabled) playPageTurnChime();
+        setStage('inside');
+        setLiveAnnouncement('Inside card message');
+      } else if (stage === 'inside') {
+        e.preventDefault();
+        setSkipReveal(true);
+        if (soundEnabled) playPageTurnChime();
+        setStage('cover');
+        setLiveAnnouncement('Returned to card cover');
+      }
+    }
+  };
 
-  const updatePointerEffects = (clientX: number, clientY: number) => {
-    if (reducedMotion) return;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => keyActionRef.current(e);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (pointerRafRef.current) window.cancelAnimationFrame(pointerRafRef.current);
+    };
+  }, []);
+
+  const flushPointerEffects = () => {
+    pointerRafRef.current = 0;
+    if (reducedMotion || isCoarsePointerRef.current) return;
     const el = stageRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const xPct = Math.max(0, Math.min(100, ((clientX - rect.left) / Math.max(rect.width, 1)) * 100));
-    const yPct = Math.max(0, Math.min(100, ((clientY - rect.top) / Math.max(rect.height, 1)) * 100));
+    const pt = lastPointerRef.current;
+    if (!el || !pt) return;
+
+    if (!stageRectRef.current) {
+      stageRectRef.current = el.getBoundingClientRect();
+    }
+    const rect = stageRectRef.current;
+    const xPct = Math.max(0, Math.min(100, ((pt.x - rect.left) / Math.max(rect.width, 1)) * 100));
+    const yPct = Math.max(0, Math.min(100, ((pt.y - rect.top) / Math.max(rect.height, 1)) * 100));
     el.style.setProperty('--ptr-x', `${xPct.toFixed(2)}%`);
     el.style.setProperty('--ptr-y', `${yPct.toFixed(2)}%`);
-    if (!pointerActive) setPointerActive(true);
+    if (glowRef.current) {
+      glowRef.current.style.opacity = '1';
+    }
 
     const nx = xPct / 100 - 0.5;
     const ny = yPct / 100 - 0.5;
@@ -230,29 +276,30 @@ export function EnvelopeCardExperience({
     el.style.setProperty('--tilt-ry', `${ry.toFixed(2)}deg`);
     el.style.setProperty('--env-tilt-rx', `${(rx * 0.7).toFixed(2)}deg`);
     el.style.setProperty('--env-tilt-ry', `${(ry * 0.7).toFixed(2)}deg`);
-    el.style.setProperty('--shadow-x', `${(-ry * 1.5).toFixed(1)}px`);
-    el.style.setProperty('--shadow-y', `${(18 + rx * 1.5).toFixed(1)}px`);
   };
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    updatePointerEffects(e.clientX, e.clientY);
-  };
-
-  const handleStageTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    const t = e.touches[0];
-    if (t) updatePointerEffects(t.clientX, t.clientY);
+    if (reducedMotion || isCoarsePointerRef.current || e.pointerType === 'touch') return;
+    lastPointerRef.current = { x: e.clientX, y: e.clientY };
+    if (!pointerRafRef.current) {
+      pointerRafRef.current = window.requestAnimationFrame(flushPointerEffects);
+    }
   };
 
   const resetTilt = () => {
-    setPointerActive(false);
+    if (pointerRafRef.current) {
+      window.cancelAnimationFrame(pointerRafRef.current);
+      pointerRafRef.current = 0;
+    }
+    if (glowRef.current) {
+      glowRef.current.style.opacity = '0';
+    }
     const el = stageRef.current;
     if (el) {
       el.style.setProperty('--tilt-rx', '0deg');
       el.style.setProperty('--tilt-ry', '0deg');
       el.style.setProperty('--env-tilt-rx', '0deg');
       el.style.setProperty('--env-tilt-ry', '0deg');
-      el.style.setProperty('--shadow-x', '0px');
-      el.style.setProperty('--shadow-y', '18px');
     }
   };
 
@@ -268,23 +315,22 @@ export function EnvelopeCardExperience({
     <div
       ref={stageRef}
       onPointerMove={handleStagePointerMove}
-      onPointerDown={handleStagePointerMove}
-      onTouchMove={handleStageTouchMove}
       onPointerLeave={resetTilt}
-      onTouchEnd={resetTilt}
-      className="relative min-h-screen w-full overflow-x-hidden flex flex-col items-center justify-between px-4 py-5 select-none"
+      onPointerCancel={resetTilt}
+      className="relative min-h-[100dvh] w-full overflow-x-hidden flex flex-col items-center justify-between px-4 py-5 select-none"
       style={{
         background: `radial-gradient(circle at 50% 25%, ${palette.bg2} 0%, ${palette.bg1} 100%)`,
         color: palette.ink,
       }}
     >
-      {/* Interactive spotlight glow following mouse pointer or reading finger */}
+      {/* Interactive spotlight glow following desktop mouse pointer */}
       {!reducedMotion && (
         <div
+          ref={glowRef}
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-300"
           style={{
-            opacity: pointerActive ? 1 : 0,
+            opacity: 0,
             background: `radial-gradient(360px circle at var(--ptr-x, 50%) var(--ptr-y, 50%), ${palette.accent}2E 0%, transparent 72%)`,
           }}
         />
@@ -430,11 +476,10 @@ export function EnvelopeCardExperience({
         {(stage === 'cover' || stage === 'inside' || stage === 'back') && (
           <div className="relative w-full max-w-[340px] aspect-[3/4] perspective-stage">
             <div
-              className="relative w-full h-full preserve-3d"
+              className="relative w-full h-full preserve-3d rounded-2xl shadow-2xl"
               style={{
                 transform: 'rotateX(var(--tilt-rx, 0deg)) rotateY(var(--tilt-ry, 0deg))',
                 transition: 'transform 160ms ease-out',
-                boxShadow: 'var(--shadow-x, 0px) var(--shadow-y, 18px) 44px rgba(0, 0, 0, 0.42)',
               }}
             >
               {/* Inner spread + Back cover flip body */}

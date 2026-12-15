@@ -24,7 +24,7 @@ function PageSkeleton() {
 
 function PublicCardSkeleton() {
   return (
-    <div className="min-h-screen w-full bg-[#0F2242] text-white flex flex-col items-center justify-center p-6">
+    <div className="min-h-[100dvh] w-full bg-[#0F2242] text-white flex flex-col items-center justify-center p-6">
       <div className="w-[300px] aspect-[4/3] rounded-2xl bg-white/10 animate-pulse border border-white/15" />
       <p className="mt-5 text-sm opacity-75">Preparing your envelope...</p>
     </div>
@@ -86,7 +86,7 @@ function AppRouter() {
       pathname: pathname || '/',
       search: searchPart ? `?${searchPart}` : '',
     });
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    window.scrollTo(0, 0);
   };
 
   const { pathname, search } = locationState;

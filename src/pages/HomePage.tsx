@@ -163,10 +163,10 @@ export function HomePage({ onNavigate }: HomePageProps) {
         {/* Soft editorial ambient tint */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 right-0 w-[520px] h-[520px] rounded-full opacity-35 dark:opacity-15 blur-3xl"
+          className="pointer-events-none absolute -top-24 right-0 w-[520px] h-[520px] rounded-full opacity-45 dark:opacity-20"
           style={{
             background:
-              'radial-gradient(circle at center, rgba(217, 30, 42, 0.22) 0%, rgba(255, 212, 0, 0.12) 48%, transparent 72%)',
+              'radial-gradient(circle at center, rgba(217, 30, 42, 0.16) 0%, rgba(255, 212, 0, 0.09) 45%, transparent 70%)',
           }}
         />
 
@@ -496,7 +496,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
               {filteredTemplates.map((tpl) => (
                 <article
                   key={tpl.id}
-                  className="group flex flex-col rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 overflow-hidden transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-lg"
+                  className="group flex flex-col rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 overflow-hidden transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-lg [content-visibility:auto] [contain-intrinsic-size:auto_290px]"
                 >
                   <button
                     type="button"
@@ -555,9 +555,9 @@ export function HomePage({ onNavigate }: HomePageProps) {
           <div className="relative overflow-hidden rounded-3xl bg-ink text-cream dark:bg-zinc-900 border border-white/10 p-6 sm:p-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -right-12 -bottom-16 w-72 h-72 rounded-full opacity-25 blur-2xl"
+              className="pointer-events-none absolute -right-12 -bottom-16 w-72 h-72 rounded-full opacity-30"
               style={{
-                background: 'radial-gradient(circle, #FFD400 0%, transparent 70%)',
+                background: 'radial-gradient(circle, rgba(255, 212, 0, 0.65) 0%, transparent 70%)',
               }}
             />
             <div className="relative max-w-xl">
@@ -668,7 +668,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
         >
           <Suspense
             fallback={
-              <div className="min-h-screen w-full bg-[#0F2242] text-white flex items-center justify-center p-6">
+              <div className="min-h-[100dvh] w-full bg-[#0F2242] text-white flex items-center justify-center p-6">
                 <p className="text-sm font-medium opacity-80">Opening 3D preview...</p>
               </div>
             }

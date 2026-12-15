@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Gift, LogIn, MailOpen, Moon, Sun, Wand2 } from 'lucide-react';
+import { Gift, LogIn, MailOpen, Moon, Sun, Wand2, X } from 'lucide-react';
 import { AgasekeLogo } from './AgasekeLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { getAgasekeUrl } from '../config/app';
@@ -27,6 +27,7 @@ export function AppShell({
 }: AppShellProps) {
   const { user, signInWithGoogle, signOut } = useAuth();
   const [theme, setTheme] = useState<ThemePreference>(() => getThemePreference());
+  const [authError, setAuthError] = useState<string | null>(null);
   const copy = t(locale);
 
   useEffect(() => {
@@ -140,7 +141,22 @@ export function AppShell({
             ) : (
               <button
                 type="button"
-                onClick={() => signInWithGoogle().catch(() => {})}
+                onClick={() => {
+                  setAuthError(null);
+                  signInWithGoogle().catch((err) => {
+                    const code = err instanceof Error ? err.message : '';
+                    if (code.includes('popup-closed-by-user') || code.includes('cancelled-popup-request')) {
+                      return;
+                    }
+                    if (code.includes('operation-not-supported-in-this-web-view')) {
+                      setAuthError('In-app browsers block Google sign-in. Tap the menu and choose "Open in Safari / Chrome".');
+                    } else if (code.includes('popup-blocked')) {
+                      setAuthError('Sign-in popup was blocked. Allow popups in your browser settings and try again.');
+                    } else {
+                      setAuthError('Could not complete Google sign-in right now. Check your connection and try again.');
+                    }
+                  });
+                }}
                 className="min-h-[40px] px-4 py-2 rounded-xl btn-festive text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" />
@@ -150,6 +166,25 @@ export function AppShell({
           </div>
         </div>
       </header>
+
+      {authError && (
+        <div
+          role="alert"
+          className="bg-amber-50 dark:bg-amber-950/60 border-b border-amber-300/60 dark:border-amber-800 px-4 py-2.5 text-xs text-amber-950 dark:text-amber-100"
+        >
+          <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
+            <span>{authError}</span>
+            <button
+              type="button"
+              onClick={() => setAuthError(null)}
+              aria-label="Dismiss sign-in notice"
+              className="p-1 rounded-md hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       <main className={`flex-1 ${hideBottomNav ? 'pb-8' : 'pb-20 md:pb-8'}`}>{children}</main>

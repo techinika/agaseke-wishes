@@ -171,7 +171,7 @@ export function MyCardsPage({ onNavigate }: MyCardsPageProps) {
         <LoginGateSheet
           open={showLoginGate}
           onClose={() => setShowLoginGate(false)}
-          onSignedIn={load}
+          onSignedIn={() => {}}
         />
       </div>
     );

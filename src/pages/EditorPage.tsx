@@ -72,8 +72,34 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [effectBurstKey, setEffectBurstKey] = useState(0);
+  const [isInputFocused, setIsInputFocused] = useState(false);
   const prefilledSenderRef = useRef(false);
   const pickerRef = useRef<HTMLDivElement | null>(null);
+  const latestDraftRef = useRef(draft);
+  const editingCardRef = useRef(editingCard);
+  latestDraftRef.current = draft;
+  editingCardRef.current = editingCard;
+
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+        setIsInputFocused(true);
+      }
+    };
+    const onFocusOut = () => {
+      window.setTimeout(() => {
+        const tag = (document.activeElement as HTMLElement | null)?.tagName;
+        setIsInputFocused(tag === 'INPUT' || tag === 'TEXTAREA');
+      }, 60);
+    };
+    window.addEventListener('focusin', onFocusIn);
+    window.addEventListener('focusout', onFocusOut);
+    return () => {
+      window.removeEventListener('focusin', onFocusIn);
+      window.removeEventListener('focusout', onFocusOut);
+    };
+  }, []);
 
   useEffect(() => {
     if (prefilledSenderRef.current || editCardId || editingCard) return;
@@ -92,11 +118,16 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
 
   useEffect(() => {
     if (!showFullPreview) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowFullPreview(false);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [showFullPreview]);
 
   useEffect(() => {
@@ -174,9 +205,30 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
 
   useEffect(() => {
     if (editingCard) return;
-    const next = saveDraft(draft);
-    setDrafts(next);
+    const timer = window.setTimeout(() => {
+      const next = saveDraft(latestDraftRef.current);
+      setDrafts(next);
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, [draft, editingCard]);
+
+  useEffect(() => {
+    const flushDraft = () => {
+      if (!editingCardRef.current) {
+        saveDraft(latestDraftRef.current);
+      }
+    };
+    const onVisChange = () => {
+      if (document.hidden) flushDraft();
+    };
+    window.addEventListener('pagehide', flushDraft);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('pagehide', flushDraft);
+      document.removeEventListener('visibilitychange', onVisChange);
+      flushDraft();
+    };
+  }, []);
 
   const template = useMemo(() => getTemplateById(draft.templateId), [draft.templateId]);
   const resolvedPalette = useMemo(
@@ -201,7 +253,11 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
       (el) => el.dataset.templateId === template.id
     );
     if (activeEl) {
-      activeEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      const targetLeft = Math.max(
+        0,
+        activeEl.offsetLeft - (container.clientWidth - activeEl.clientWidth) / 2
+      );
+      container.scrollTo({ left: targetLeft, behavior: 'smooth' });
     }
   }, [template.id, occasionFilter, loadingEdit]);
 
@@ -222,6 +278,9 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
       updatedAt: Date.now(),
     }));
   };
+
+  const selectTemplateRef = useRef<(templateId: string) => void>(() => {});
+  selectTemplateRef.current = handleSelectTemplate;
 
   const handleCycleMessage = () => {
     const nextIdx = (messageIndex + 1) % template.messages.length;
@@ -304,23 +363,33 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
     }
   };
 
-  if (showFullPreview) {
-    return (
-      <EnvelopeCardExperience
-        template={template}
-        toName={draft.toName || 'Friend'}
-        fromName={draft.fromName || 'Me'}
-        message={draft.message || template.messages[0]}
-        customTitle={draft.customTitle}
-        customParticles={draft.customParticles}
-        customPaletteKey={draft.customPaletteKey}
-        isPreview
-        onClosePreview={() => setShowFullPreview(false)}
-        onMakeOwn={() => setShowFullPreview(false)}
-        onSayThankYou={() => setShowFullPreview(false)}
-      />
-    );
-  }
+  const renderedTemplateThumbnails = useMemo(
+    () =>
+      visibleTemplates.map((tpl) => {
+        const selected = tpl.id === template.id;
+        return (
+          <button
+            key={tpl.id}
+            type="button"
+            data-template-id={tpl.id}
+            onClick={() => selectTemplateRef.current(tpl.id)}
+            className={`snap-start shrink-0 w-[120px] rounded-xl overflow-hidden text-left transition-all border-2 ${
+              selected
+                ? 'border-agaseke-red ring-2 ring-agaseke-red/25'
+                : 'border-black/10 dark:border-white/10 opacity-85 hover:opacity-100'
+            }`}
+          >
+            <div className="aspect-[3/4] w-full">
+              <CardCover template={tpl} compact className="w-full h-full" />
+            </div>
+            <div className="bg-white dark:bg-zinc-900 px-2 py-1.5">
+              <p className="text-[11px] font-semibold truncate">{tpl.name}</p>
+            </div>
+          </button>
+        );
+      }),
+    [visibleTemplates, template.id]
+  );
 
   const activeParticleMeta = PARTICLE_EFFECT_OPTIONS.find((p) => p.id === resolvedParticles);
 
@@ -419,30 +488,8 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
             </div>
 
             {/* Horizontal Snap Template Picker (120px thumbnails) */}
-            <div ref={pickerRef} className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 no-scrollbar">
-              {visibleTemplates.map((tpl) => {
-                const selected = tpl.id === template.id;
-                return (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    data-template-id={tpl.id}
-                    onClick={() => handleSelectTemplate(tpl.id)}
-                    className={`snap-start shrink-0 w-[120px] rounded-xl overflow-hidden text-left transition-all border-2 ${
-                      selected
-                        ? 'border-agaseke-red ring-2 ring-agaseke-red/25'
-                        : 'border-black/10 dark:border-white/10 opacity-85 hover:opacity-100'
-                    }`}
-                  >
-                    <div className="aspect-[3/4] w-full">
-                      <CardCover template={tpl} compact className="w-full h-full" />
-                    </div>
-                    <div className="bg-white dark:bg-zinc-900 px-2 py-1.5">
-                      <p className="text-[11px] font-semibold truncate">{tpl.name}</p>
-                    </div>
-                  </button>
-                );
-              })}
+            <div ref={pickerRef} className="relative flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 no-scrollbar">
+              {renderedTemplateThumbnails}
             </div>
 
             {/* Live Card Preview */}
@@ -794,8 +841,8 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
               </p>
             )}
 
-            {/* Desktop Primary Action */}
-            <div className="hidden md:flex items-center gap-3 pt-2">
+            {/* Desktop & Mobile In-Flow Action Button (always visible when typing on mobile) */}
+            <div className="flex items-center gap-3 pt-2">
               <button
                 type="button"
                 disabled={submitting}
@@ -810,24 +857,49 @@ export function EditorPage({ queryString, onNavigate }: EditorPageProps) {
         </div>
       )}
 
-      {/* Mobile Sticky Primary CTA (compact bar above bottom nav, <=15% viewport height) */}
-      <div className="md:hidden fixed bottom-14 left-0 right-0 z-30 px-4 py-2.5 bg-cream/95 dark:bg-ink/95 backdrop-blur-md shadow-[0_-6px_18px_rgba(0,0,0,0.06)]">
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={() => void handleCreateOrUpdateCard()}
-          className="min-h-[46px] w-full rounded-xl btn-festive font-semibold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-60"
-        >
-          <Send className="w-4 h-4" />
-          <span>{submitting ? 'Saving card...' : editingCard ? 'Save changes' : 'Get my link'}</span>
-        </button>
-      </div>
+      {/* Mobile Sticky Primary CTA (hidden while soft keyboard is open so typing area stays clear) */}
+      {!isInputFocused && (
+        <div className="md:hidden fixed bottom-14 left-0 right-0 z-30 px-4 py-2.5 bg-cream/95 dark:bg-ink/95 backdrop-blur-md shadow-[0_-6px_18px_rgba(0,0,0,0.06)]">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void handleCreateOrUpdateCard()}
+            className="min-h-[46px] w-full rounded-xl btn-festive font-semibold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            <Send className="w-4 h-4" />
+            <span>{submitting ? 'Saving card...' : editingCard ? 'Save changes' : 'Get my link'}</span>
+          </button>
+        </div>
+      )}
 
       <LoginGateSheet
         open={showLoginGate}
         onClose={() => setShowLoginGate(false)}
         onSignedIn={(signedInUser) => handleCreateOrUpdateCard(signedInUser)}
       />
+
+      {showFullPreview && (
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Full 3D card preview"
+        >
+          <EnvelopeCardExperience
+            template={template}
+            toName={draft.toName || 'Friend'}
+            fromName={draft.fromName || 'Me'}
+            message={draft.message || template.messages[0]}
+            customTitle={draft.customTitle}
+            customParticles={draft.customParticles}
+            customPaletteKey={draft.customPaletteKey}
+            isPreview
+            onClosePreview={() => setShowFullPreview(false)}
+            onMakeOwn={() => setShowFullPreview(false)}
+            onSayThankYou={() => setShowFullPreview(false)}
+          />
+        </div>
+      )}
 
       {sendCard && (
         <SendSheet

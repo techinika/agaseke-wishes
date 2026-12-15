@@ -135,7 +135,7 @@ export function PublicCardPage({ cardId, queryString, onNavigate }: PublicCardPa
 
   if (loading) {
     return (
-      <div className="min-h-screen w-full bg-[#0F2242] text-white flex flex-col items-center justify-center p-6">
+      <div className="min-h-[100dvh] w-full bg-[#0F2242] text-white flex flex-col items-center justify-center p-6">
         <div className="w-[300px] aspect-[4/3] rounded-2xl bg-white/10 animate-pulse border border-white/15" />
         <p className="mt-5 text-sm opacity-75">Preparing your envelope...</p>
       </div>
@@ -144,7 +144,7 @@ export function PublicCardPage({ cardId, queryString, onNavigate }: PublicCardPa
 
   if (notFound || !card) {
     return (
-      <div className="min-h-screen w-full bg-[#101C36] text-[#FFF9EC] flex flex-col items-center justify-center p-6 text-center">
+      <div className="min-h-[100dvh] w-full bg-[#101C36] text-[#FFF9EC] flex flex-col items-center justify-center p-6 text-center">
         <div className="max-w-md w-full rounded-3xl border border-white/15 bg-white/5 p-8 backdrop-blur-xs">
           <MailOpen className="w-10 h-10 text-[#F7CE68] mx-auto" />
           <h1 className="mt-4 text-2xl font-bold">This card has flown away</h1>

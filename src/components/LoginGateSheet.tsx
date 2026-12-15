@@ -42,8 +42,16 @@ export function LoginGateSheet({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sign-in was cancelled or could not complete.';
-      if (msg.includes('popup-closed-by-user')) {
+      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
         setError('Sign-in was cancelled. Your card draft is still safe on this device.');
+      } else if (msg.includes('operation-not-supported-in-this-web-view')) {
+        setError(
+          'In-app browsers (like WhatsApp) block Google sign-in. Open this page in Safari or Chrome to continue — your draft is saved.'
+        );
+      } else if (msg.includes('popup-blocked')) {
+        setError('Your browser blocked the sign-in window. Please allow popups and try again.');
+      } else if (msg.includes('network-request-failed')) {
+        setError('No network connection right now. Your draft stays saved locally until you reconnect.');
       } else {
         setError('Could not complete Google sign-in right now. Your draft is saved locally.');
       }

@@ -49,8 +49,16 @@ setPersistence(auth, browserLocalPersistence).catch(() => {
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+let inFlightSignIn: ReturnType<typeof signInWithPopup> | null = null;
+
 export async function signInWithGooglePopup() {
-  return signInWithPopup(auth, googleProvider);
+  if (inFlightSignIn) {
+    return inFlightSignIn;
+  }
+  inFlightSignIn = signInWithPopup(auth, googleProvider).finally(() => {
+    inFlightSignIn = null;
+  });
+  return inFlightSignIn;
 }
 
 export async function signOutFirebase() {
